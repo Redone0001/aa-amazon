@@ -126,7 +126,7 @@
             {% else %}
                 <h3 class="h5 fw-bold">{{ order.get_status_display }}</h3>
                 {% if order.completed_at %}<p>Received {{ order.completed_at|utc|date:"j M Y, H:i" }} UTC</p>{% endif %}
-                <a href="{% url 'aamazon:orders' %}">Back to my orders</a>
+                <a href="{% url 'aamazon:orders' %}?role={% if seller %}seller{% else %}buyer{% endif %}&amp;status=history">View order history</a>
             {% endif %}
             {% if buyer %}
                 {% if order.can_withdraw %}

@@ -6,18 +6,18 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Version 0.7.1 shows up to 50 offers per page in **Marketplace**, **My listings** and **Shared listings**. Scrolling stays inside AA’s content column, keeping the sidebar in place when you reach the last row. Orders and summaries still show 20 rows per page.
+Version 0.8.0 opens [My orders](#my-orders) on active purchases with a copyable ISK total. Seeders can see the buyer’s current AA main and corporation in the [team queue](#team-seeding).
 
-To upgrade from 0.7.0, install the new version, collect static files and reload AA. This release adds no migrations. Upgrading from an earlier version also requires the [team seeding](#team-seeding) migration `0007_team_seeding`.
+To upgrade from 0.7.x, install the new version, collect static files and reload the AA web process. This release adds no migrations. Upgrading from an earlier version also requires the [team seeding](#team-seeding) migration `0007_team_seeding`.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.7.1-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.8.0-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.7.1) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.8.0) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.7.1/aa_amazon-0.7.1-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.8.0/aa_amazon-0.8.0-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -56,13 +56,23 @@ AA adds the **AAmazon** menu item and mounts the app at `/aamazon/`. Give users 
 
 Both seller roles can connect contract sources. Only grant the importer role to people who may see open requests, including their item lists, appraisal links, delivery locations and notes.
 
+## My orders
+
+**My orders** opens on your active purchases. Each row shows what you ordered, the quantity, the receiving character, the seller or team, status, deadline and price. Select **View** for the order details. Sellers and importers can switch to **Sales** or **Both**.
+
+**Total to pay** uses the agreed unit price and quantity on each purchase in progress or awaiting contract acceptance. The total includes unclaimed team orders and direct trades awaiting confirmation. It covers every page and stays the same when you filter the list. Select **In progress** or **Contracts sent** to see those orders. The copy button gives the exact amount in ISK. Requests and quotes appear in the list and count towards payment once you accept a quote.
+
+Open **History** to review completed, withdrawn and declined orders. They stay out of the total. An exchange may take time to appear as completed while contract sync catches up. For a direct trade, confirm receipt on the order.
+
+[Active purchases](docs/screenshots/darkly/orders.png) · [Phone purchases](docs/screenshots/darkly/orders-mobile.png) · [Order history](docs/screenshots/darkly/history.png)
+
 ## Team seeding
 
 **Admin setup.** Open **Admin → AAmazon → Seeding teams → Add seeding team**. Enter the public name buyers should see and select an existing AA group. Each group can back one team. Each seeder needs an active account with a main character, `aamazon.basic_access` and `aamazon.sell`. Linking a group changes no permissions. A seller can belong to multiple teams.
 
 **Shared catalogue.** In **AAmazon → Team seeding → Shared listings**, choose **New team listing**. You can also choose the team in **Sell as** when publishing a new listing. Everyone on the team can edit, pause, publish, restock and delete its offers. Buyers see one price, one delivery estimate and one available quantity. If another member enters the same item, fit, location, price and delivery time, AAmazon links to the existing offer. Edit its remaining stock to add units. A team member cannot buy or watch their own team's offer. Personal listings stay independent, including previously published offers.
 
-**Delivery.** Checkout reserves stock once and starts the delivery and withdrawal clocks. Eligible team members get an invitation through their selected AA and Discord channels. The **Order queue** shows the item, quantity, total, location, reference and deadline. It keeps recipient names and buyer notes private. Select **Claim** before sending anything. Only the first successful claimant receives the delivery details and uses their own character or corporation contract sources. The buyer can see which seeder took the order.
+**Delivery.** Checkout reserves stock once and starts the delivery and withdrawal clocks. Eligible team members get an invitation through their selected AA and Discord channels. The **Order queue** shows the item, quantity, total, location, reference and deadline alongside the buyer’s current AA main and corporation. Search by main or corporation, or copy the main’s name. If the main is missing, the queue shows “Main unavailable”. The selected delivery character and buyer notes stay private until claim. Select **Claim** before sending anything. Only the first successful claimant receives the delivery details and uses their own character or corporation contract sources. The buyer can see which seeder took the order.
 
 **Handoffs.** Use **Return to team** only if you have not sent a contract or handed over the goods. The button disappears after AA detects a contract or you request direct trade confirmation. The handoff keeps the reservation and original deadlines. **Decline** closes the order and restores reserved stock. Removing a member from the AA group ends their shared catalogue and queue access. Already assigned orders stay with their individual seller, so hand off any unsent orders before removing a seeder. Listings with no eligible seeders are hidden from buyers.
 

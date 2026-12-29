@@ -13,7 +13,7 @@ from django.utils import timezone
 from aamazon import contracts, orders
 from aamazon.models import Listing, Order, SeedingTeam, Status, StockWatch
 
-from .helpers import contract_for, path, pilot, token_for
+from .helpers import add_character, contract_for, path, pilot, token_for
 from .test_market import LISTING, checkout, transition
 from .test_stock import buy
 
@@ -103,7 +103,14 @@ def test_checkout_and_claim_privacy(
     client, seller, seeder, buyer, shared, team, django_capture_on_commit_callbacks
 ):
     client.force_login(buyer)
-    data = checkout(client, shared, buyer, note="private delivery")
+    alt = add_character(buyer, "Private Alt", 99002001)
+    alt.corporation_name = "Hidden Freight"
+    alt.save()
+    main = buyer.profile.main_character
+    main.corporation_name = "Vale Industries"
+    main.save()
+    assert b"your AA main and corporation" in client.get(path("checkout", shared.pk)).content
+    data = checkout(client, shared, buyer, recipient=alt.character_id, note="private delivery")
     with django_capture_on_commit_callbacks(execute=True):
         url = client.post(path("checkout", shared.pk), data).url
         assert client.post(path("checkout", shared.pk), data).url == url
@@ -121,7 +128,12 @@ def test_checkout_and_claim_privacy(
         client.force_login(member)
         queue = client.get(path("team", team.pk))
         assert order.reference.encode() in queue.content and b"Unclaimed" in queue.content
-        assert b"Buyer Pilot" not in queue.content and b"private delivery" not in queue.content
+        assert b'data-copy="Buyer Pilot"' in queue.content and b"Vale Industries" in queue.content
+        for secret in (b"Private Alt", b"private delivery", b"Hidden Freight", b"99002001"):
+            assert secret not in queue.content
+            assert not client.get(path("team", team.pk), {"q": secret.decode()}).context["items"]
+        for term in ("buyer pil", "vale ind"):
+            assert list(client.get(path("team", team.pk), {"q": term}).context["items"]) == [order]
         assert client.get(url).status_code == 404
         assert (
             client.post(path("update", order.pk), {"action": "decline", "revision": 1}).status_code
@@ -138,11 +150,14 @@ def test_checkout_and_claim_privacy(
         assert client.post(claim, {"revision": 1}).url == url
     assert Notification.objects.get(user=buyer).message.startswith("Order claimed")
     page = client.get(url)
+    assert b'data-copy="Private Alt"' in page.content
     assert b"private delivery" in page.content and b"Send an item exchange" in page.content
     client.force_login(seller)
     assert client.post(claim, {"revision": 1}).url == path("team", team.pk)
     assert client.get(url).status_code == 404
-    assert b"Relay Pilot" in client.get(path("team", team.pk)).content
+    queue = client.get(path("team", team.pk))
+    assert b"Relay Pilot" in queue.content and b"Buyer Pilot" in queue.content
+    assert b"Private Alt" not in queue.content and b"private delivery" not in queue.content
     assert not client.get(path("summary")).context["items"]
     summary = client.get(path("team_summary", team.pk))
     pipeline = summary.context["totals"][0]
@@ -154,6 +169,25 @@ def test_checkout_and_claim_privacy(
     order.refresh_from_db()
     shared.refresh_from_db()
     assert shared.stock == 3 and order.seller == seeder and order.events.count() == 2
+
+
+def test_queue_uses_current_main_with_no_recipient_fallback(client, team, shared, seller, buyer):
+    order = buy(buyer, shared)
+    client.force_login(seller)
+    buyer.profile.main_character = add_character(buyer, "New main", 99002002)
+    buyer.profile.save()
+    url = path("team", team.pk)
+    queue = client.get(url)
+    assert b"New main" in queue.content and b"Buyer Pilot" not in queue.content
+    assert not client.get(url, {"q": "Buyer Pilot"}).context["items"]
+    buyer.profile.main_character = None
+    buyer.profile.save()
+    for missing in ("main", "account"):
+        if missing == "account":
+            buyer.delete()
+        queue = client.get(url)
+        assert order.reference.encode() in queue.content and b"Main unavailable" in queue.content
+        assert b"Buyer Pilot" not in queue.content and b"New main" not in queue.content
 
 
 def test_handoff_preserves_deadlines_and_restricts_contracts(team, shared, seller, seeder, buyer):

@@ -21,7 +21,44 @@
             <button type="submit" class="btn btn-primary" name="action" value="register">Register as importer</button>
         {% endif %}
     </form>
-    <p>View quotes and imports in <a href="{% url 'aamazon:orders' %}?role=seller">My orders</a>.</p>
+    <p>View your quotes and imports in <a href="{% url 'aamazon:orders' %}?role=seller">Sales</a>.</p>
+{% else %}
+    <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
+        {% if has_sales %}
+            <nav class="order-switch" aria-label="My role">
+                <a href="?role=buyer&amp;status={{ group }}" {% if role == 'buyer' %}aria-current="page"{% endif %}>Purchases</a>
+                <a href="?role=seller&amp;status={{ group }}" {% if role == 'seller' %}aria-current="page"{% endif %}>Sales</a>
+                <a href="?role=all&amp;status={{ group }}" {% if role == 'all' %}aria-current="page"{% endif %}>Both</a>
+            </nav>
+        {% else %}
+            <h2 class="h5 fw-bold m-0">My purchases</h2>
+        {% endif %}
+        <nav class="order-switch" aria-label="Order activity">
+            <a href="?role={{ role }}" {% if not history %}aria-current="page"{% endif %}>Active</a>
+            <a href="?role={{ role }}&amp;status=history" {% if history %}aria-current="page"{% endif %}><i class="fa-solid fa-clock-rotate-left me-1" aria-hidden="true"></i>History</a>
+        </nav>
+    </div>
+    {% if payment %}
+        <section class="payment-summary mb-3" aria-label="Purchase totals">
+            <div class="payment-total">
+                <h2 class="h6 fw-bold mb-1">Total to pay</h2>
+                <div class="copy-value">
+                    <strong class="fs-4">{{ payment.total|exact_isk }}</strong>
+                    {% include "aamazon/copy.html" with value=payment.total|contract_isk label="Copy total to pay" only %}
+                </div>
+                <div class="small text-body-secondary">{{ payment.orders }} order{{ payment.orders|pluralize }} · {{ payment.units }} unit{{ payment.units|pluralize }}</div>
+            </div>
+            <a href="?role=buyer&amp;status=open">
+                <span class="text-body-secondary small">In progress <i class="fa-solid fa-angle-right ms-1" aria-hidden="true"></i></span>
+                <strong>{{ payment.in_progress|exact_isk }}</strong>
+            </a>
+            <a href="?role=buyer&amp;status=sent">
+                <span class="text-body-secondary small">Contracts sent <i class="fa-solid fa-angle-right ms-1" aria-hidden="true"></i></span>
+                <strong>{{ payment.contracts|exact_isk }}</strong>
+            </a>
+            <p class="small text-body-secondary mb-0">Totals cover all pages, even when filtered. Import quotes count once accepted.</p>
+        </section>
+    {% endif %}
 {% endif %}
 {% if selection %}
     <p>Showing sales for {% if selection.listing %}listing #{{ selection.listing }}{% else %}{{ selection.item }}{% endif %}.
@@ -33,20 +70,20 @@
         <input aria-label="Search orders" class="form-control" type="search" name="q" value="{{ q }}" placeholder="Order or reference" maxlength="120">
     </div>
     {% if not desk %}
-        <select class="form-select" name="role" aria-label="My role">
-            <option value="">All orders</option>
-            <option value="buyer" {% if role == "buyer" %}selected{% endif %}>Purchases</option>
-            <option value="seller" {% if role == "seller" %}selected{% endif %}>Sales</option>
-        </select>
+        <input type="hidden" name="role" value="{{ role }}">
         <select class="form-select" name="status" aria-label="Status">
-            <option value="">All statuses</option>
-            <option value="pipeline" {% if status == "pipeline" %}selected{% endif %}>In the pipeline</option>
-            <option value="closed" {% if status == "closed" %}selected{% endif %}>Withdrawn or declined</option>
+            {% if history %}
+                <option value="history">All history</option>
+                <option value="closed" {% if status == "closed" %}selected{% endif %}>Withdrawn or declined</option>
+            {% else %}
+                <option value="active">All active orders</option>
+                <option value="pipeline" {% if status == "pipeline" %}selected{% endif %}>In the pipeline</option>
+            {% endif %}
             {% for key, label in statuses %}<option value="{{ key }}" {% if status == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
     {% endif %}
     <button type="submit" class="btn btn-primary">Search</button>
-    {% if q or role or status %}<a class="btn btn-link" href="{{ request.path }}">Reset</a>{% endif %}
+    {% if filtered %}<a class="btn btn-link" href="{{ request.path }}{% if not desk %}?role={{ role }}&amp;status={{ group }}{% endif %}">Reset</a>{% endif %}
 </form>
 {% if items %}
 <div class="market-results">
@@ -56,14 +93,14 @@
             {% if desk %}
                 <th>Recipient</th><th>Destination</th><th>Requested (UTC)</th>
             {% else %}
-                <th>Trading with</th><th>Status</th><th>Due (UTC)</th><th class="text-end">Total</th>
+                <th>Trading with</th><th>Status</th><th>{% if history %}Closed{% else %}Due{% endif %} (UTC)</th><th class="text-end">Total</th>
             {% endif %}
             <th><span class="visually-hidden">Actions</span></th>
         </tr></thead>
         <tbody>
         {% for order in items %}
             <tr>
-                <td>{% include "aamazon/product.html" with item=order %}</td>
+                <td>{% include "aamazon/product.html" with item=order show_quantity=True %}</td>
                 {% if desk %}
                     <td data-field="Recipient">{% include "aamazon/name.html" with name=order.recipient_name label="Copy recipient name" only %}</td>
                     <td data-field="Destination">{{ order.location }}</td>
@@ -71,17 +108,23 @@
                 {% else %}
                     <td data-field="Trading with"><div>
                         {% if order.buyer_id == user.pk %}
-                            {% if order.team_id %}{{ order.team.name }}<div class="small text-body-secondary">{{ order.seller_name|default:"Team order" }}</div>
-                            {% else %}{% include "aamazon/name.html" with name=order.seller_name label="Copy seller name" only %}<div class="small text-body-secondary">Purchase</div>{% endif %}
+                            {% if order.team_id %}{{ order.team.name }}{% if order.seller_name %}<div class="small text-body-secondary">{{ order.seller_name }}</div>{% endif %}
+                            {% else %}{% include "aamazon/name.html" with name=order.seller_name label="Copy seller name" only %}{% endif %}
+                            <div class="small text-body-secondary">To {{ order.recipient_name }}</div>
                         {% else %}
                             {% include "aamazon/name.html" with name=order.recipient_name label="Copy recipient name" only %}<div class="small text-body-secondary">{% if order.team_id %}{{ order.team.name }}{% else %}Sale{% endif %}</div>
                         {% endif %}
                     </div></td>
                     <td data-field="Status">{% include "aamazon/status.html" %}</td>
-                    <td data-field="Due (UTC)">{% if order.due_at %}{{ order.due_at|utc|date:"j M Y, H:i" }}{% else %}—{% endif %}</td>
+                    {% if history %}
+                        <td data-field="Closed (UTC)">{{ order.updated_at|utc|date:"j M Y, H:i" }}</td>
+                    {% else %}
+                        <td data-field="Due (UTC)">{% if order.due_at %}{{ order.due_at|utc|date:"j M Y, H:i" }}{% else %}—{% endif %}</td>
+                    {% endif %}
                     <td data-field="Total" class="text-end fw-bold money">
                         {% if order.unit_price %}
                             <span class="copy-value">{{ order.total|isk }}{% include "aamazon/copy.html" with value=order.total|contract_isk label="Copy exact total" only %}</span>
+                            {% if order.status == "quoted" %}<span class="d-block small fw-normal text-body-secondary">Quote only</span>{% endif %}
                         {% else %}—{% endif %}
                     </td>
                 {% endif %}
@@ -94,12 +137,16 @@
 {% else %}
     <div class="empty-state">
         <i class="fa-solid fa-inbox fs-2 mb-3"></i>
-        {% if q or role or status %}
-            <h2 class="h5">No matching orders</h2><a href="{{ request.path }}">Clear filters</a>
+        {% if filtered %}
+            <h2 class="h5">No matching orders</h2><a href="{{ request.path }}{% if not desk %}?role={{ role }}&amp;status={{ group }}{% endif %}">Clear filters</a>
         {% elif desk %}
             <h2 class="h5">All requests have been picked up</h2>
+        {% elif history %}
+            <h2 class="h5">No order history yet</h2><a href="?role={{ role }}">View active orders</a>
+        {% elif role == "seller" %}
+            <h2 class="h5">No active sales</h2><a href="?role=seller&amp;status=history">View sales history</a>
         {% else %}
-            <h2 class="h5">No orders yet</h2><a href="{% url 'aamazon:market' %}">Browse the marketplace</a>
+            <h2 class="h5">No active {% if role == 'buyer' %}purchases{% else %}orders{% endif %}</h2><a href="{% url 'aamazon:market' %}">Browse the marketplace</a>
         {% endif %}
     </div>
 {% endif %}

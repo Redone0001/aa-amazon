@@ -94,8 +94,9 @@ def test_contract_copy_uses_chosen_alt_and_saved_total(client, listing, buyer, s
     order = Order.objects.get()
     listing.price = Decimal("1000")
     listing.save()
+    assert b"To Pilot O&#x27;Neil" in client.get(path("orders")).content
     client.force_login(seller)
-    for url in (path("orders"), path("order", order.pk)):
+    for url in (path("orders") + "?role=seller", path("order", order.pk)):
         html = client.get(url).content.decode()
         assert 'data-copy="Pilot O&#x27;Neil"' in html
         assert 'data-copy="370370367.06"' in html

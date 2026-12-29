@@ -24,6 +24,8 @@ ROLES = ("basic_access", "sell", "import_goods")
 
 def demo():
     main = pilot("Iris Vale", 90000102, *ROLES)
+    main.profile.main_character.corporation_name = "Vale Industries"
+    main.profile.main_character.save()
     rhea = pilot("Rhea Kestrel", 90000103, *ROLES)
     orin = pilot("Orin Kale", 90000104, *ROLES)
     mara = pilot("Mara Voss", 90000105, *ROLES)
@@ -273,7 +275,7 @@ def test_market_theme(live_server, settings, theme, width, height):
                             .map(c => c <= .04045 ? c/12.92 : ((c+.055)/1.055)**2.4);
                         return r*.2126 + g*.7152 + b*.0722;
                     }
-                    const targets = '.market-results th, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary, .notice-panel a, .delete-link, .delete-panel .btn-danger';
+                    const targets = '.market-results th, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary, .notice-panel a, .delete-link, .delete-panel .btn-danger, .order-switch a';
                     return [...document.querySelectorAll(targets)].filter(el => {
                         let parent = el;
                         while (parent && getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)') {
@@ -286,7 +288,7 @@ def test_market_theme(live_server, settings, theme, width, height):
                 }
             """)
             assert not low_contrast, (name, low_contrast)
-            if name in ("market", "orders", "desk") and width < 1100:
+            if name in ("market", "orders", "history", "team-queue", "desk") and width < 1100:
                 # Check that table column sizing did not carry over to stacked rows.
                 cell = page.locator(".market-results tbody td:first-child").first
                 assert cell.evaluate("el => el.clientWidth > el.parentElement.clientWidth * 0.8")
@@ -299,7 +301,7 @@ def test_market_theme(live_server, settings, theme, width, height):
                     document.activeElement.blur();
                     document.querySelectorAll('textarea,.nav-padding').forEach(el => el.scrollTop = 0);
                 }""")
-                if not mobile or name not in ("market", "orders"):
+                if not mobile or name != "market":
                     content = page.locator(".aamazon").evaluate("el => el.offsetHeight")
                     page.set_viewport_size({"width": width, "height": max(height, content + 105)})
                 page.screenshot(path=screenshots / f"{name}{'-mobile' if mobile else ''}.png")
@@ -388,7 +390,17 @@ def test_market_theme(live_server, settings, theme, width, height):
         url = page.url
         visit("orders")
         capture("orders")
+        copy_value("Copy total to pay", "2015000000")
         copy_value("Copy exact total", "470000000")
+        page.get_by_role("link", name="History", exact=True).click()
+        page.locator(".market-results").get_by_text("Completed", exact=True).wait_for()
+        assert not page.locator(".payment-summary").count()
+        capture("history")
+        page.get_by_role("link", name="Active", exact=True).click()
+        page.locator(".payment-summary a").last.click()
+        page.locator(".market-results").get_by_text("Contract sent", exact=True).wait_for()
+        assert page.locator(".market-results tbody tr").count() == 1
+        copy_value("Copy total to pay", "2015000000")
         visit("order", sent.pk)
         capture("sent")
         visit("import")
@@ -491,8 +503,13 @@ def test_market_theme(live_server, settings, theme, width, height):
         page = login(rhea)
         visit("team", team.pk)
         assert page.get_by_role("button", name="Claim AA-").count() == 1
-        assert "Iris Vale" not in page.locator(".market-results").inner_text()
+        buyers = page.locator('.team-queue td[data-field="Buyer"]')
+        assert buyers.count() == 2
+        assert all(
+            "Iris Vale" in cell and "Vale Industries" in cell for cell in buyers.all_inner_texts()
+        )
         capture("team-queue")
+        copy_value("Copy buyer main", "Iris Vale")
         page.get_by_role("link", name="Shared listings").click()
         page.get_by_text("5 available", exact=False).wait_for()
         capture("team-listings")

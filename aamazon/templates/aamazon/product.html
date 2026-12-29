@@ -8,7 +8,7 @@
             {% else %}{{ item.title }}{% endif %}
         </div>
         <div class="text-body-secondary small">
-            {{ item.get_category_display }}{% if item.quantity > 1 %} × {{ item.quantity }}{% endif %}{% if items and item.reference %} · {{ item.reference }}{% endif %}
+            {{ item.get_category_display }}{% if item.quantity > 1 or show_quantity and not desk %} × {{ item.quantity }}{% endif %}{% if items and item.reference %} · <span class="d-inline-block">{{ item.reference }}</span>{% endif %}
             {% if show_stock %}
                 · {% if item.sold_out %}<span class="order-state state-quoted">Sold out</span>{% elif item.stock != None %}{{ item.stock }} available{% else %}Unlimited{% endif %}
             {% endif %}

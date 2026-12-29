@@ -1,8 +1,8 @@
-"""Counts for a seller's assigned orders. Each row represents one listing or import title."""
+"""Purchase totals and sales summaries for individuals and seeding teams."""
 
 from urllib.parse import urlencode
 
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import Coalesce
 from django.urls import reverse
 
@@ -12,6 +12,8 @@ from .models import Order, Status
 PIPELINE = (Status.QUOTED, Status.OPEN, Status.SENT)
 CLOSED = (Status.WITHDRAWN, Status.DECLINED)
 GROUPS = {"pipeline": PIPELINE, "closed": CLOSED}
+ACTIVE = (Status.REQUESTED, *PIPELINE)
+HISTORY = (Status.COMPLETED, *CLOSED)
 COLUMNS = [
     ("pipeline", "Pipeline"),
     *((key.value, key.label) for key in (*PIPELINE, Status.COMPLETED, *CLOSED)),
@@ -21,6 +23,19 @@ TOTALS = [
     (Status.COMPLETED.value, "Completed"),
     ("closed", "Withdrawn or declined"),
 ]
+
+
+def purchase_totals(buyer):
+    """Include committed purchases across all pages, independent of list filters."""
+    amount = F("unit_price") * F("quantity")
+    totals = Order.objects.filter(buyer=buyer, status__in=(Status.OPEN, Status.SENT)).aggregate(
+        in_progress=Sum(amount, filter=Q(status=Status.OPEN), default=0),
+        contracts=Sum(amount, filter=Q(status=Status.SENT), default=0),
+        orders=Count("pk"),
+        units=Sum("quantity", default=0),
+    )
+    totals["total"] = totals["in_progress"] + totals["contracts"]
+    return totals
 
 
 def counts(columns):

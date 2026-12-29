@@ -45,7 +45,7 @@
                 </div>
             </div>
             {% if item %}
-                {% if item.team_id %}<p class="text-body-secondary small">One member of {{ item.team.name }} will claim your order for delivery. Only the assigned seeder will see your recipient and note.</p>{% endif %}
+                {% if item.team_id %}<p class="text-body-secondary small">{{ item.team.name }} can see your AA main and corporation. Only the seeder who claims the order sees your chosen recipient and note.</p>{% endif %}
                 <div class="mb-3">
                     <label class="form-label" for="{{ form.quantity.id_for_label }}">Quantity</label>
                     <div class="input-group quantity-control">

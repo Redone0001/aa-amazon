@@ -7,8 +7,9 @@ from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, F, OuterRef, Q
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils.crypto import salted_hmac
 from django.views.decorators.http import require_http_methods, require_POST
 from esi.decorators import token_required
@@ -409,8 +410,15 @@ def checkout(request, pk=None):
 @seller_only
 def team_queue(request, team_pk):
     team = get_object_or_404(teams.for_user(request.user), pk=team_pk)
-    # Keep recipient names, notes and order history private until the order is claimed.
-    items = Order.objects.filter(team=team)
+    # Identify the buyer by the AA main, never by the private contract recipient.
+    items = (
+        Order.objects.filter(team=team)
+        .annotate(
+            buyer_main=F("buyer__profile__main_character__character_name"),
+            buyer_corp=F("buyer__profile__main_character__corporation_name"),
+        )
+        .defer("recipient_name", "recipient_id", "note", "description")
+    )
     unclaimed = items.filter(status=Status.OPEN, seller=None).exclude(buyer=request.user).count()
     status = request.GET.get("status", "pipeline")
     if status == "unclaimed":
@@ -429,6 +437,8 @@ def team_queue(request, team_pk):
         items = items.filter(
             Q(title__icontains=query)
             | Q(reference__icontains=query)
+            | Q(buyer_main__icontains=query)
+            | Q(buyer_corp__icontains=query)
             | Q(seller_name__icontains=query)
             | Q(location__icontains=query)
         )
@@ -486,18 +496,32 @@ def summary(request, team_pk=None):
 @access
 def order_list(request, desk=False):
     user = request.user
-    role = request.GET.get("role", "")
-    status = request.GET.get("status", "")
+    role = request.GET.get("role", "buyer")
+    if role not in ("buyer", "seller", "all"):
+        role = "buyer"
+    status = request.GET.get("status", "active")
+    if status not in (*Status.values, *sales.GROUPS, "history"):
+        status = "active"
+    history = status in (*sales.HISTORY, "history", "closed")
+    group = "history" if history else "active"
+    statuses = sales.HISTORY if history else sales.ACTIVE
     query = request.GET.get("q", "").strip()[:120]
     selection = {}
+    payment = None
+    has_sales = False
     if desk:
         if not user.has_perm("aamazon.import_goods"):
             raise PermissionDenied
         items = unquoted(user).order_by("created_at", "pk")
     else:
-        items = Order.objects.select_related("team").filter(Q(buyer=user) | Q(seller=user))
+        items = Order.objects.select_related("team").defer("description", "note")
+        has_sales = (
+            role != "buyer" or orders.can_fulfill(user) or items.filter(seller=user).exists()
+        )
         if role == "buyer":
             items = items.filter(buyer=user)
+            if not history:
+                payment = sales.purchase_totals(user)
         elif role == "seller":
             items = items.filter(seller=user)
             listing = request.GET.get("listing", "")
@@ -517,10 +541,12 @@ def order_list(request, desk=False):
                 items = items.filter(
                     listing__isnull=True, title=selection["item"], category=selection["category"]
                 )
+        else:
+            items = items.filter(Q(buyer=user) | Q(seller=user))
         if status in Status.values:
             items = items.filter(status=status)
-        elif status in sales.GROUPS:
-            items = items.filter(status__in=sales.GROUPS[status])
+        else:
+            items = items.filter(status__in=sales.GROUPS.get(status, statuses))
     if query:
         items = items.filter(
             Q(title__icontains=query)
@@ -541,8 +567,13 @@ def order_list(request, desk=False):
         discord_enabled=desk and bool(discord_server()),
         role=role,
         status=status,
+        history=history,
+        group=group,
+        has_sales=has_sales,
+        payment=payment,
+        filtered=bool(query or (not desk and (selection or status != group))),
         q=query,
-        statuses=Status.choices,
+        statuses=[(s.value, s.label) for s in statuses],
         selection=selection,
     )
 
@@ -612,11 +643,13 @@ def update_order(request, pk):
     else:
         messages.success(request, "Order updated.")
         if action == "release":
+            if order.buyer_id != request.user.pk:
+                return redirect(reverse("aamazon:orders") + "?role=seller")
             return redirect("aamazon:orders")
         if action == "return_to_team":
             if teams.for_user(request.user).filter(pk=order.team_id).exists():
                 return redirect("aamazon:team", order.team_id)
-            return redirect("aamazon:orders")
+            return redirect(reverse("aamazon:orders") + "?role=seller")
     return redirect("aamazon:order", pk)
 
 
