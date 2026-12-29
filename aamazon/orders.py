@@ -132,11 +132,26 @@ def stock_changed(listing):
 def release_stock(order):
     if not order.from_stock or not order.listing_id:
         return
-    listing = Listing.objects.select_for_update().get(pk=order.listing_id)
-    if listing.stock is not None:
+    listing = Listing.objects.select_for_update().filter(pk=order.listing_id).first()
+    if listing and listing.stock is not None:
         listing.stock += order.quantity
         listing.save(update_fields=["stock"])
         stock_changed(listing)
+
+
+def remove_listing(listing):
+    """Called with the listing locked, just like checkout and watch registration."""
+    if not listing.order_set.exists() and not listing.discorddelivery_set.exists():
+        # Stock watches cascade. There is no order or delivery history to retain.
+        listing.delete()
+        return
+    # Keep the original ID so distinct listings never merge in the seller's summary.
+    listing.active = False
+    listing.deleted_at = timezone.now()
+    listing.revision += 1
+    listing.save(update_fields=["active", "deleted_at", "revision", "updated_at"])
+    listing.stockwatch_set.all().delete()
+    stock_changed(listing)
 
 
 @transaction.atomic

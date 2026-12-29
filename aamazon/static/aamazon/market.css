@@ -42,6 +42,9 @@
     overflow: hidden;
 }
 .aamazon .market-panel { padding: clamp(1rem, 2cqi, 1.75rem); }
+.aamazon .delete-panel { max-width: 35rem; }
+.aamazon .delete-panel .btn-danger { --bs-btn-bg: #b73530; --bs-btn-border-color: #b73530; --bs-btn-hover-bg: #972b27; }
+[data-theme="flatly"] .aamazon .delete-link { --bs-btn-color: #b73530; --bs-btn-hover-bg: #b73530; }
 .aamazon .empty-state { text-align: center; padding: 3rem 1rem; }
 .aamazon .market-results th {
     font-size: .85rem;

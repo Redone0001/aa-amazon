@@ -6,16 +6,16 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Version 0.5.0 adds [personal notification preferences](#notification-preferences). Apply migration `0005_notification_preferences`, collect static files and reload AA, workers and Beat. Existing notification defaults, access and schedules stay the same.
+Version 0.6.0 adds [listing deletion](#deleting-a-listing) for sellers. Apply migration `0006_listing_deleted_at`, collect static files and reload AA, workers and Beat. The migration leaves existing listings in place. No new permissions or schedules are needed.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.5.0-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.6.0-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.5.0) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.6.0) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.5.0/aa_amazon-0.5.0-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.6.0/aa_amazon-0.6.0-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -49,7 +49,7 @@ AA adds the **AAmazon** menu item and mounts the app at `/aamazon/`. Give users 
 | Permission | Access |
 | --- | --- |
 | `aamazon.basic_access` | Browse, purchase, request imports and view personal orders and manage personal notifications |
-| `aamazon.sell` | In addition to basic access, publish, edit and pause offers, set stock and see your sales summary |
+| `aamazon.sell` | In addition to basic access, publish, edit, pause and delete your own offers, set stock and see your sales summary |
 | `aamazon.import_goods` | In addition to basic access, view the import desk, quote requests and opt in to alerts |
 
 Both seller roles can connect contract sources. Only grant the importer role to people who may see open requests, including their item lists, appraisal links, delivery locations and notes.
@@ -121,12 +121,22 @@ The [seller’s order page](docs/screenshots/darkly/delivery.png) includes the s
 
 ## Trading
 
-1. **List an offer.** Set a unit price in ISK, millions or billions. A live preview shows the exact amount. Enter a delivery estimate in hours or days and specify where to meet. The description accepts pasted fittings. A listing remains available until paused.
+1. **List an offer.** Set a unit price in ISK, millions or billions. A live preview shows the exact amount. Enter a delivery estimate in hours or days and specify where to meet. The description accepts pasted fittings. Pause or delete a listing to stop new orders.
 2. **Place an order.** Select an AA-owned receiving character and a quantity. AAmazon locks in the listing details, price and deadlines at checkout. An order belongs to the two AA users even if they later change their mains. The order history records each transition. AA alerts the other party by default.
 3. **Deliver.** Use the contract instructions below, or complete a service or direct trade in game. For a direct trade the seller can request confirmation. The buyer selects **Confirm receipt** after receiving everything. A seller request alone cannot complete the order or extend the deadline.
 4. **Withdraw if overdue.** Under **Admin → AAmazon → Marketplace settings**, set the extra hours after estimated delivery. The default is 48. A six-hour listing placed on Monday at 10:00 UTC becomes eligible on Wednesday at 16:00 UTC. Setting the extra hours to zero makes it eligible at the estimate. The setting affects future purchases and newly accepted quotes. An outstanding, unexpired contract keeps withdrawal locked. The seller can decline an unfulfilled order.
 
 Prices are precise to 0.01 ISK, with a maximum order total of 9,999,999,999,999.99 ISK. Compact prices are rounded for browsing. Checkout and contract instructions show the full amount. A quantity can be 1–10,000 and a delivery estimate can be 1 hour to 365 days.
+
+### Deleting a listing
+
+Choose **AAmazon → My listings → Delete**, or open **Edit → Delete listing**. Check the listing number, location, unit price and any open orders. Select **Delete listing** to confirm or **Cancel** to go back. If the details or open order count change before confirmation, review the updated listing first.
+
+- Deleting permanently removes the offer from both the marketplace and My listings. Use **Pause** for temporary changes so you can publish again and keep stock watches.
+- Deletion cancels stock watches and pending restock DMs for that listing. Existing orders, contracts, deadlines and order notifications continue normally. A later withdrawal or decline cannot put a deleted listing back on sale.
+- AAmazon keeps the listing record when an order or Discord delivery refers to it. The seller's summary marks these sales **Deleted** and keeps separate totals for listings with the same title. Listings without either kind of history are removed from the database.
+
+[My listings](docs/screenshots/darkly/listings.png) · [Delete confirmation](docs/screenshots/darkly/delete-listing.png) · [Phone confirmation](docs/screenshots/delete-listing-mobile.png)
 
 ### Stock and alerts
 

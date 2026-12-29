@@ -83,6 +83,13 @@ class ImporterRegistration(models.Model):
         ).exclude(user_id=event.order.buyer_id)
 
 
+class CurrentListings(models.Manager):
+    """Keep retired listings out of all storefront, editing and checkout queries."""
+
+    def get_queryset(self):
+        return super().get_queryset().filter(deleted_at__isnull=True)
+
+
 class Listing(models.Model):
     seller = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     title = models.CharField(max_length=120)
@@ -99,6 +106,10 @@ class Listing(models.Model):
     stock = models.PositiveBigIntegerField(null=True, blank=True)
     revision = models.PositiveIntegerField(default=1)
     updated_at = models.DateTimeField(auto_now=True)
+    deleted_at = models.DateTimeField(null=True, editable=False)
+
+    objects = CurrentListings()
+    with_deleted = models.Manager()
 
     class Meta:
         ordering = ["-updated_at", "-pk"]

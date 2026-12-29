@@ -30,7 +30,7 @@
                         <div>
                             {{ row.name }}
                             <div class="text-body-secondary small fw-normal">
-                                {% if row.listing_id %}Listing #{{ row.listing_id }}{% elif row.kind == "import" %}Import{% else %}Past listing{% endif %}
+                                {% if row.listing_id %}Listing #{{ row.listing_id }}{% if row.listing__deleted_at %} · Deleted{% endif %}{% elif row.kind == "import" %}Import{% else %}Past listing{% endif %}
                             </div>
                         </div>
                     </div>

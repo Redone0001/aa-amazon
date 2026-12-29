@@ -635,6 +635,43 @@ def test_restock_alerts_are_private_one_shot_and_recoverable(
     assert b"Back in stock" in page.content and listing.title.encode() in page.content
 
 
+def test_delete_listing_stops_only_its_stock_dms(
+    guild, client, seller, buyer, importer, listing, offline
+):
+    for user in (buyer, importer):
+        StockWatch.objects.create(user=user, listing=listing)
+    orders.stock_changed(listing)
+    sent = DiscordDelivery.objects.get(user=buyer)
+    tasks.deliver_discord(sent.pk)
+    pending = DiscordDelivery.objects.get(user=importer)
+    offline[0].reset_mock()
+    client.force_login(seller)
+    response = client.post(
+        path("delete", listing.pk),
+        {"revision": listing.revision, "open_orders": 0, "confirm": "delete"},
+    )
+    assert response.url == path("listings")
+    tasks.deliver_discord(pending.pk)
+    offline[0].assert_not_called()
+    pending.refresh_from_db()
+    sent.refresh_from_db()
+    assert pending.state == State.SKIPPED and pending.payload == {}
+    assert sent.state == State.SENT and sent.restock.title == listing.title
+
+
+def test_delete_keeps_order_messages(sale, buyer, seller, client):
+    client.force_login(seller)
+    assert client.post(
+        path("delete", sale.listing_id),
+        {"revision": sale.listing.revision, "open_orders": 1, "confirm": "delete"},
+    ).url == path("listings")
+    for user in (buyer, seller):
+        dm = delivery(sale, user)
+        tasks.deliver_discord(dm.pk)
+        dm.refresh_from_db()
+        assert dm.state == State.SENT
+
+
 @pytest.mark.parametrize("reason", ["paused", "depleted", "access", "unlinked", "repurchased"])
 def test_restock_rechecks_eligibility(guild, buyer, listing, offline, reason):
     StockWatch.objects.create(user=buyer, listing=listing)

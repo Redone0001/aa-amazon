@@ -215,7 +215,7 @@ def test_market_theme(live_server, settings, theme, width, height):
                             .map(c => c <= .04045 ? c/12.92 : ((c+.055)/1.055)**2.4);
                         return r*.2126 + g*.7152 + b*.0722;
                     }
-                    const targets = '.market-results th, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary, .notice-panel a';
+                    const targets = '.market-results th, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary, .notice-panel a, .delete-link, .delete-panel .btn-danger';
                     return [...document.querySelectorAll(targets)].filter(el => {
                         let parent = el;
                         while (parent && getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)') {
@@ -298,8 +298,15 @@ def test_market_theme(live_server, settings, theme, width, height):
         page.get_by_text("Listing published.", exact=False).wait_for()
         visit("listings")
         capture("listings")
+        page.get_by_role("link", name="Delete Scimitar").click()
+        page.get_by_role("heading", name="Delete listing?").wait_for()
+        page.get_by_role("link", name="Cancel", exact=True).click()
         page.get_by_role("button", name="Pause").click()
         page.get_by_role("button", name="Publish").wait_for()
+        page.get_by_role("link", name="Edit", exact=True).click()
+        page.get_by_role("link", name="Delete listing").click()
+        page.get_by_role("button", name="Delete listing").click()
+        page.get_by_text("You have no listings yet").wait_for()
         visit("checkout", listing.pk)
         for _ in range(4):
             page.get_by_role("button", name="Increase quantity").click()
@@ -355,6 +362,11 @@ def test_market_theme(live_server, settings, theme, width, height):
         visit("sources")
         capture("sources")
         page = login(rhea)
+        visit("listings")
+        page.get_by_role("link", name="Delete Scimitar").click()
+        page.get_by_text("2 open orders", exact=False).wait_for()
+        capture("delete-listing")
+        page.get_by_role("link", name="Cancel", exact=True).click()
         visit("summary")
         capture("summary")
         page.locator(".sales-table .sales-open a").first.click()

@@ -1,7 +1,8 @@
 const screens = [
     ["market", "Marketplace", "Find listings by item, seller or location. Compare unit prices and delivery times."],
     ["listing", "New listing", "Enter a price in ISK, millions or billions. Check the exact amount before publishing."],
-    ["listings", "My listings", "Pause an offer or update its terms for future orders."],
+    ["listings", "My listings", "Edit, pause or delete an offer. Existing orders keep their agreed terms."],
+    ["delete-listing", "Delete listing", "Check the offer and open order count. Deleting cancels stock alerts and preserves sales history."],
     ["checkout", "Place order", "Choose a receiving character and order up to five available ships."],
     ["sold-out", "Stock alerts", "Join or cancel a one-time alert when a listing sells out."],
     ["notifications", "Notifications", "Choose which purchases, sales and alerts reach your AA inbox or Discord DMs."],

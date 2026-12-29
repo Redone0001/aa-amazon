@@ -1,5 +1,5 @@
 {% extends "aamazon/base.html" %}
-{% load aamazon %}
+{% load aamazon l10n %}
 {% block market_content %}
 <form method="get" class="market-filter mb-3" role="search">
     <div class="search-wrap"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
@@ -44,9 +44,10 @@
             <td class="text-end">
                 {% if manage %}
                     <form class="d-flex justify-content-end gap-2" method="post" action="{% url 'aamazon:toggle' item.pk %}">
-                        {% csrf_token %}<input type="hidden" name="revision" value="{{ item.revision }}">
+                        {% csrf_token %}<input type="hidden" name="revision" value="{{ item.revision|unlocalize }}">
                         <a class="btn btn-sm btn-outline-primary" href="{% url 'aamazon:edit' item.pk %}">Edit</a>
                         <button class="btn btn-sm btn-outline-secondary" type="submit">{% if item.active %}Pause{% else %}Publish{% endif %}</button>
+                        <a class="btn btn-sm btn-outline-danger delete-link" href="{% url 'aamazon:delete' item.pk %}">Delete<span class="visually-hidden"> {{ item.title }}</span></a>
                     </form>
                 {% elif item.seller_id == user.pk %}
                     <a class="btn btn-sm btn-outline-primary" href="{% url 'aamazon:edit' item.pk %}">Edit</a>

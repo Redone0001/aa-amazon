@@ -248,6 +248,34 @@ def toggle_listing(request, pk):
     return redirect("aamazon:listings")
 
 
+@seller_only
+@not_while_impersonating
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def delete_listing(request, pk):
+    items = Listing.objects.filter(seller=request.user)
+    if request.method == "POST":
+        items = items.select_for_update()
+    item = get_object_or_404(items, pk=pk)
+    open_orders = item.order_set.filter(status__in=sales.PIPELINE).count()
+    if request.method == "POST":
+        if request.POST.get("confirm") != "delete":
+            raise PermissionDenied
+        try:
+            orders.check_revision(item, request.POST.get("revision"))
+            if request.POST.get("open_orders") != str(open_orders):
+                raise ValidationError("The number of open orders changed. Review before deleting.")
+        except ValidationError as exc:
+            messages.error(request, exc.message)
+            return redirect("aamazon:delete", pk)
+        orders.remove_listing(item)
+        messages.success(request, "Listing deleted. Existing orders are unchanged.")
+        return redirect("aamazon:listings")
+    return page(
+        request, "delete_listing", "Delete listing", "listings", item=item, open_orders=open_orders
+    )
+
+
 @access
 @not_while_impersonating
 @require_POST

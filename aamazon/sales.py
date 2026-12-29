@@ -53,6 +53,7 @@ def summary(user):
     rows = (
         sales.values(
             "listing_id",
+            "listing__deleted_at",
             name=Coalesce("listing__title", "title"),
             kind=Coalesce("listing__category", "category"),
         )

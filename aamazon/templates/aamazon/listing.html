@@ -27,6 +27,7 @@
             <div class="d-flex flex-wrap gap-2">
                 <button class="btn btn-primary" type="submit">{% if item %}Save changes{% else %}Publish listing{% endif %}</button>
                 <a class="btn btn-outline-secondary" href="{% url 'aamazon:listings' %}">Cancel</a>
+                {% if item %}<a class="btn btn-outline-danger delete-link ms-auto" href="{% url 'aamazon:delete' item.pk %}">Delete listing</a>{% endif %}
             </div>
         </section>
     </div>

@@ -6,11 +6,13 @@ from threading import Barrier
 import pytest
 from django.core.exceptions import ValidationError
 from django.db import connections
+from django.http import Http404
+from django.test import Client
 
 from aamazon import orders
 from aamazon.models import Listing, Order, order_reference
 
-from .helpers import pilot
+from .helpers import path, pilot
 
 
 @pytest.mark.django_db(transaction=True)
@@ -55,3 +57,47 @@ def test_last_five_units(retry):
     assert item.stock == 0 and order.quantity == 5 and order.events.count() == 1
     assert results.count(order.pk) == (2 if retry else 1)
     assert results.count(None) == (0 if retry else 1)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_delete_and_checkout_are_serialized():
+    seller = pilot("Store", 99901, "basic_access", "sell")
+    buyer = pilot("First", 99902, "basic_access")
+    item = Listing.objects.create(
+        seller=seller, title="Hull", category="ship", location="Jita", price=100, delivery_hours=2
+    )
+    client = Client()
+    client.force_login(seller)
+    url = path("delete", item.pk)
+    data = dict(
+        recipient=buyer.profile.main_character, ticket=order_reference(), quantity=1, note=""
+    )
+    ready = Barrier(2, timeout=10)
+
+    def delete():
+        try:
+            ready.wait()
+            return client.post(url, {"revision": 1, "open_orders": 0, "confirm": "delete"}).url
+        finally:
+            connections.close_all()
+
+    def checkout():
+        try:
+            ready.wait()
+            return orders.place_order(buyer, data, item)
+        except Http404:
+            return None
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        removal = pool.submit(delete)
+        purchase = pool.submit(checkout)
+        redirect = removal.result(timeout=30)
+        order = purchase.result(timeout=30)
+    if order:
+        assert redirect == url  # The seller must review the new open order first.
+        assert Listing.objects.get() == item and Order.objects.get() == order
+    else:
+        assert redirect == path("listings")
+        assert not Listing.with_deleted.exists() and not Order.objects.exists()

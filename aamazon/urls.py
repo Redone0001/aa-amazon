@@ -9,6 +9,7 @@ urlpatterns = [
     path("listings/new/", views.edit_listing, name="new"),
     path("listings/<int:pk>/edit/", views.edit_listing, name="edit"),
     path("listings/<int:pk>/toggle/", views.toggle_listing, name="toggle"),
+    path("listings/<int:pk>/delete/", views.delete_listing, name="delete"),
     path("listings/<int:pk>/watch/", views.watch_stock, name="watch_stock"),
     path("listings/<int:pk>/order/", views.checkout, name="checkout"),
     path("orders/", views.order_list, name="orders"),
