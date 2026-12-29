@@ -1,0 +1,61 @@
+{% extends "aamazon/base.html" %}
+{% load aamazon %}
+{% block market_content %}
+<h2 class="h4 fw-bold mb-3">Sales summary</h2>
+<div class="sales-totals mb-4">
+    {% for total in totals %}
+        <a class="market-panel sales-{{ total.key }}" href="{{ total.url }}">
+            <span class="fw-bold">{{ total.label }}</span>
+            <div class="d-flex align-items-baseline gap-2 flex-wrap">
+                <strong class="fs-3">{{ total.units }} unit{{ total.units|pluralize }}</strong>
+                <span class="text-body-secondary">{{ total.orders }} order{{ total.orders|pluralize }}</span>
+            </div>
+        </a>
+    {% endfor %}
+</div>
+{% if items %}
+    <h3 class="h5 fw-bold">By listing</h3>
+    <p class="text-body-secondary small">Pipeline totals include quotes, orders in progress and sent contracts. Select a count to view the orders.</p>
+    <table class="sales-table mb-3" aria-label="Sales by listing and status">
+        <thead><tr>
+            <th scope="col">Listing or import</th>
+            {% for key, label in columns %}<th scope="col">{{ label }}</th>{% endfor %}
+        </tr></thead>
+        <tbody>
+        {% for row in items %}
+            <tr>
+                <th scope="row">
+                    <div class="d-flex gap-2 align-items-center">
+                        <span class="product-icon product-{{ row.kind }}"><i class="fa-solid fa-{{ row.kind|category_icon }}" aria-hidden="true"></i></span>
+                        <div>
+                            {{ row.name }}
+                            <div class="text-body-secondary small fw-normal">
+                                {% if row.listing_id %}Listing #{{ row.listing_id }}{% elif row.kind == "import" %}Import{% else %}Past listing{% endif %}
+                            </div>
+                        </div>
+                    </div>
+                </th>
+                {% for cell in row.cells %}
+                    <td class="sales-{{ cell.key }}">
+                        <span class="sales-label text-body-secondary small">{{ cell.label }}</span>
+                        {% if cell.orders %}
+                            <a href="{{ cell.url }}">
+                                <strong>{{ cell.units }} unit{{ cell.units|pluralize }}</strong>
+                                <span class="small text-body-secondary">{{ cell.orders }} order{{ cell.orders|pluralize }}</span>
+                            </a>
+                        {% else %}<span class="text-body-secondary">0</span>{% endif %}
+                    </td>
+                {% endfor %}
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% include "aamazon/pagination.html" %}
+{% else %}
+    <div class="empty-state">
+        <i class="fa-solid fa-box-open fs-2 mb-3" aria-hidden="true"></i>
+        <h3 class="h5">No sales yet</h3>
+        <a href="{% url 'aamazon:listings' %}">Manage your listings</a>
+    </div>
+{% endif %}
+{% endblock %}

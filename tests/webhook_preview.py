@@ -27,7 +27,7 @@ def previews():
     from django.test import override_settings
 
     from aamazon.embeds import Notice
-    from tests.discord_preview import example
+    from tests.discord_preview import example, restock_example
 
     when = datetime.now(UTC).replace(microsecond=0)
     with override_settings(SITE_URL="https://auth.example.test", SITE_NAME="Aurora Alliance"):
@@ -36,6 +36,7 @@ def previews():
             yield event.name, "Buyer", sample["buyer"]
             if sample["seller"]:
                 yield event.name, "Importer" if sample["importing"] else "Seller", sample["seller"]
+        yield "RESTOCK", "Buyer", restock_example(when)["buyer"]
 
 
 def messages():

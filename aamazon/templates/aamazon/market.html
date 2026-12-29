@@ -32,7 +32,7 @@
         <tbody>
         {% for item in items %}
         <tr>
-            <td>{% include "aamazon/product.html" %}</td>
+            <td>{% include "aamazon/product.html" with show_stock=True %}</td>
             {% if manage %}
                 <td data-field="Status">{% if item.active %}<span class="order-state state-completed">Active</span>{% else %}<span class="order-state">Paused</span>{% endif %}</td>
             {% else %}
@@ -50,6 +50,11 @@
                     </form>
                 {% elif item.seller_id == user.pk %}
                     <a class="btn btn-sm btn-outline-primary" href="{% url 'aamazon:edit' item.pk %}">Edit</a>
+                {% elif item.sold_out %}
+                    <form method="post" class="text-nowrap" action="{% url 'aamazon:watch_stock' item.pk %}">
+                        {% csrf_token %}
+                        {% include "aamazon/stock_alert.html" %}
+                    </form>
                 {% else %}
                     <a class="btn btn-sm btn-primary" href="{% url 'aamazon:checkout' item.pk %}">Order</a>
                 {% endif %}

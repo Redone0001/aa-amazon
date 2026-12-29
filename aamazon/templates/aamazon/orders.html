@@ -22,7 +22,12 @@
     </form>
     <p>View quotes and imports in <a href="{% url 'aamazon:orders' %}?role=seller">My orders</a>.</p>
 {% endif %}
+{% if selection %}
+    <p>Showing sales for {% if selection.listing %}listing #{{ selection.listing }}{% else %}{{ selection.item }}{% endif %}.
+        {% if perms.aamazon.sell %}<a href="{% url 'aamazon:summary' %}">Back to summary</a>{% endif %}</p>
+{% endif %}
 <form method="get" class="market-filter mb-3" role="search">
+    {% for key, value in selection.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
     <div class="search-wrap"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
         <input aria-label="Search orders" class="form-control" type="search" name="q" value="{{ q }}" placeholder="Order or reference" maxlength="120">
     </div>
@@ -34,6 +39,8 @@
         </select>
         <select class="form-select" name="status" aria-label="Status">
             <option value="">All statuses</option>
+            <option value="pipeline" {% if status == "pipeline" %}selected{% endif %}>In the pipeline</option>
+            <option value="closed" {% if status == "closed" %}selected{% endif %}>Withdrawn or declined</option>
             {% for key, label in statuses %}<option value="{{ key }}" {% if status == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
     {% endif %}

@@ -2,8 +2,8 @@
 {% load django_bootstrap5 aamazon l10n %}
 {% block market_content %}
 <h2 class="h4 fw-bold mb-3">{{ title }}</h2>
-<form method="post">
-    {% csrf_token %}{{ form.ticket }}
+<form method="post"{% if item.sold_out %} action="{% url 'aamazon:watch_stock' item.pk %}"{% endif %}>
+    {% csrf_token %}{% if not item.sold_out %}{{ form.ticket }}{% endif %}
     {% if form.ticket.errors %}<div class="alert alert-danger" role="alert">{{ form.ticket.errors.0 }}</div>{% endif %}
     {% bootstrap_form_errors form type="non_fields" %}
     <div class="market-split">
@@ -14,6 +14,7 @@
                     <dt>Seller</dt><dd>{% include "aamazon/name.html" with name=item.seller_name label="Copy seller name" only %}</dd>
                     <dt>Location</dt><dd>{{ item.location }}</dd>
                     <dt>Unit price</dt><dd>{{ item.price|exact_isk }}</dd>
+                    <dt>Available stock</dt><dd>{% if item.sold_out %}Sold out{% else %}{{ item.stock|default_if_none:"Unlimited" }}{% endif %}</dd>
                     <dt>Estimated delivery</dt><dd>{{ item.delivery_hours|duration }}</dd>
                 </dl>
                 {% if item.description %}
@@ -28,6 +29,12 @@
             {% endif %}
         </section>
         <section class="market-panel">
+            {% if item.sold_out %}
+            <h3 class="h5 fw-bold mb-3">{% if item.watching %}Stock alert on{% else %}Out of stock{% endif %}</h3>
+            <p>{% if item.watching %}We’ll let you know once when this listing is available again.{% else %}Get a one-time alert when units become available. An alert doesn’t reserve stock.{% endif %}</p>
+            <input type="hidden" name="source" value="checkout">
+            {% include "aamazon/stock_alert.html" with checkout=True %}
+            {% else %}
             <h3 class="h5 fw-bold mb-3">{% if item %}Your order{% else %}Delivery details{% endif %}</h3>
             <div class="mb-3">
                 <label class="form-label" for="{{ form.recipient.id_for_label }}">{{ form.recipient.label }}</label>
@@ -36,7 +43,16 @@
                     {% include "aamazon/copy.html" with label="Copy recipient name" only %}
                 </div>
             </div>
-            {% if item %}{% bootstrap_field form.quantity %}{% endif %}
+            {% if item %}
+                <div class="mb-3">
+                    <label class="form-label" for="{{ form.quantity.id_for_label }}">Quantity</label>
+                    <div class="input-group quantity-control">
+                        <button type="button" class="btn btn-outline-secondary" data-quantity="-1" aria-label="Decrease quantity">−</button>
+                        {% bootstrap_field form.quantity show_label="skip" wrapper_class="" %}
+                        <button type="button" class="btn btn-outline-secondary" data-quantity="1" aria-label="Increase quantity">+</button>
+                    </div>
+                </div>
+            {% endif %}
             {% bootstrap_field form.note %}
             {% if item %}
                 <div class="border-top pt-3 mb-3 d-flex align-items-baseline justify-content-between gap-2 flex-wrap">
@@ -56,6 +72,7 @@
                 <button class="btn btn-primary" type="submit">{% if item %}Place order{% else %}Request import{% endif %}</button>
                 <a class="btn btn-outline-secondary" href="{% url 'aamazon:market' %}">Cancel</a>
             </div>
+            {% endif %}
         </section>
     </div>
 </form>

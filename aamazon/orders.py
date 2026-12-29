@@ -10,9 +10,19 @@ from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 
-from .discord import queue_event
+from .discord import queue_event, queue_restock
 from .embeds import Notice, absolute_url
-from .models import MAX_ISK, ImporterRegistration, Listing, MarketSettings, Order, Status
+from .models import (
+    MAX_ISK,
+    MAX_QUANTITY,
+    DiscordDelivery,
+    ImporterRegistration,
+    Listing,
+    MarketSettings,
+    Order,
+    Status,
+    StockWatch,
+)
 
 
 def visible_orders(user):
@@ -67,6 +77,49 @@ def commit_terms(order):
     order.withdraw_at = order.due_at + timedelta(hours=grace)
 
 
+def stock_changed(listing):
+    """Consume one-time watches while holding the listing lock, including on republish."""
+    if not listing.active or listing.sold_out:
+        DiscordDelivery.objects.filter(restock=listing, state=DiscordDelivery.State.PENDING).update(
+            state=DiscordDelivery.State.SKIPPED,
+            payload={},
+            next_attempt_at=None,
+            detail="Listing no longer available",
+        )
+        return
+    watches = StockWatch.objects.filter(listing=listing)
+    if not watches.exists():
+        return
+    users = [
+        watch.user
+        for watch in watches.select_related("user__profile__state").exclude(user=listing.seller_id)
+        if watch.user.is_active and watch.user.has_perm("aamazon.basic_access")
+    ]
+    watches.delete()
+    queue_restock(listing, users)
+    path = reverse("aamazon:checkout", args=[listing.pk])
+    url = absolute_url(path) or path
+    for user in users:
+        transaction.on_commit(
+            lambda user=user: notify.info(
+                user,
+                f"AAmazon · Back in stock · {listing.title}",
+                f"This listing is available again. Check stock before ordering.\n{url}",
+            ),
+            robust=True,
+        )
+
+
+def release_stock(order):
+    if not order.from_stock or not order.listing_id:
+        return
+    listing = Listing.objects.select_for_update().get(pk=order.listing_id)
+    if listing.stock is not None:
+        listing.stock += order.quantity
+        listing.save(update_fields=["stock"])
+        stock_changed(listing)
+
+
 @transaction.atomic
 def place_order(user, data, listing=None):
     """Use only the locked listing's price, even when the checkout form is stale."""
@@ -80,6 +133,12 @@ def place_order(user, data, listing=None):
     )
     if listing is not None:
         current = get_object_or_404(Listing.objects.select_for_update(), pk=listing.pk, active=True)
+        # A retry may arrive after the original purchase reserved the last unit.
+        previous = Order.objects.filter(
+            reference=order.reference, buyer=user, listing=current
+        ).first()
+        if previous:
+            return previous
         check_revision(current, listing.revision)
         if current.seller_id == user.pk:
             raise PermissionDenied
@@ -92,6 +151,14 @@ def place_order(user, data, listing=None):
         order.seller = current.seller
         order.seller_name = current.seller_name
         order.quantity = data["quantity"]
+        if not isinstance(order.quantity, int) or not 1 <= order.quantity <= MAX_QUANTITY:
+            raise ValidationError("Enter a quantity from 1 to 10,000.")
+        if current.stock is not None:
+            if order.quantity > current.stock:
+                if current.sold_out:
+                    raise ValidationError("This listing has sold out.")
+                raise ValidationError(f"Only {current.stock:,} available. Reduce the quantity.")
+            order.from_stock = True
         order.unit_price = current.price
         if order.total > MAX_ISK:
             raise ValidationError(f"Reduce the quantity to keep the total under {MAX_ISK:,} ISK.")
@@ -115,6 +182,11 @@ def place_order(user, data, listing=None):
         if previous is None:
             raise
         return previous
+    if order.from_stock:
+        current.stock -= order.quantity
+        current.save(update_fields=["stock"])
+        if current.sold_out:
+            stock_changed(current)
     record(
         order,
         recipient.character_name,
@@ -193,5 +265,7 @@ def change_order(user, pk, revision, action, terms=None):
         raise PermissionDenied
     order.revision += 1
     order.save()
+    if order.status in (Status.WITHDRAWN, Status.DECLINED):
+        release_stock(order)
     record(order, actor, message, other, kind=kind, former_seller_id=former_seller_id)
     return order

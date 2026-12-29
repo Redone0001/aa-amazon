@@ -67,13 +67,13 @@ Large Remote Shield Booster II x4"""
     contracts.register_source(main, token_for(main), False)
     contracts.register_source(main, token_for(main, corporate=True), True)
 
-    def purchase(user, item=None):
+    def purchase(user, item=None, quantity=1):
         return orders.place_order(
             user,
             dict(
                 recipient=user.profile.main_character,
                 ticket=order_reference(),
-                quantity=1,
+                quantity=quantity,
                 note="",
                 title="Doctrine resupply",
                 location="1DQ1-A",
@@ -92,6 +92,24 @@ Large Remote Shield Booster II x4"""
         orin, request.pk, request.revision, "quote", dict(price=156000000, delivery_hours=24)
     )
     open_request = purchase(mara)
+    for buyer, index, units in [(mara, 0, 5), (orin, 3, 3), (mara, 6, 1)]:
+        sale = purchase(buyer, listed[index], quantity=units)
+        orders.change_order(buyer, sale.pk, sale.revision, "confirm")
+    purchase(orin, listed[0])
+    purchase(mara, listed[3])
+    quote_request = purchase(orin)
+    orders.change_order(
+        rhea,
+        quote_request.pk,
+        quote_request.revision,
+        "quote",
+        dict(price=156000000, delivery_hours=24),
+    )
+    declined = purchase(mara, listed[6])
+    orders.change_order(rhea, declined.pk, declined.revision, "decline")
+    for index, units in [(0, 5), (1, 0), (3, 4), (4, 28), (6, 1)]:
+        listed[index].stock = units
+        listed[index].save(update_fields=["stock"])
     return main, rhea, listed[0], open_request, request, sent
 
 
@@ -225,12 +243,21 @@ def test_market_theme(live_server, settings, theme, width, height):
         visit("market")
         capture("market")
         copy_value("Copy seller name", "Rhea Kestrel")
+        page.get_by_role("button", name="Notify me when Damage Control", exact=False).click()
+        page.get_by_role("button", name="Cancel stock alert", exact=False).wait_for()
+        page.get_by_role("link", name="Damage Control II · 10 pack").click()
+        page.get_by_text("Stock alert on").wait_for()
+        assert not page.get_by_role("button", name="Place order").count()
+        capture("sold-out")
+        page.get_by_role("button", name="Cancel stock alert", exact=False).click()
+        page.get_by_role("button", name="Notify me when", exact=False).wait_for()
         visit("new")
         page.locator("#id_title").fill("Scimitar · Shield logistics")
         page.locator("#id_location").fill("Jita IV – Moon 4")
         page.locator("#id_description").fill(listing.description)
         page.locator("#id_amount").fill("235")
         page.locator("#id_duration").fill("6")
+        page.locator("#id_stock").fill("5")
         assert "235,000,000 ISK" in page.locator("[data-price-preview]").inner_text()
         capture("listing")
         page.get_by_role("button", name="Publish listing").click()
@@ -240,9 +267,16 @@ def test_market_theme(live_server, settings, theme, width, height):
         page.get_by_role("button", name="Pause").click()
         page.get_by_role("button", name="Publish").wait_for()
         visit("checkout", listing.pk)
+        for _ in range(4):
+            page.get_by_role("button", name="Increase quantity").click()
+        assert page.get_by_role("button", name="Increase quantity").is_disabled()
+        assert page.locator("#id_quantity").input_value() == "5"
+        capture("checkout")
+        copy_value("Copy exact total", "1175000000")
+        page.get_by_role("button", name="Decrease quantity").click()
+        assert page.locator("#id_quantity").input_value() == "4"
         page.locator("#id_quantity").fill("2")
         assert "470 M ISK" in page.locator("[data-unit-price]").inner_text()
-        capture("checkout")
         copy_value("Copy recipient name", "Iris Vale")
         copy_value("Copy exact total", "470000000")
         page.locator("#id_quantity").fill("")
@@ -287,6 +321,12 @@ def test_market_theme(live_server, settings, theme, width, height):
         visit("sources")
         capture("sources")
         page = login(rhea)
+        visit("summary")
+        capture("summary")
+        page.locator(".sales-table .sales-open a").first.click()
+        page.locator(".market-results tbody tr").first.wait_for()
+        assert "role=seller" in page.url and "status=open" in page.url
+        assert page.locator(".market-results tbody tr").count() >= 1
         page.goto(url)
         capture("delivery")
         reference = page.locator(".aamazon h2").first.inner_text()

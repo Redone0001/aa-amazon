@@ -97,6 +97,9 @@
 }
 .aamazon .term-fields > * { min-width: 0; }
 .aamazon .form-label { font-weight: 600; }
+.aamazon .quantity-control { display: grid; grid-template-columns: 2.75rem minmax(0, 1fr) 2.75rem; max-width: 14rem; }
+.aamazon .quantity-control .form-control { text-align: center; width: 100%; border-radius: 0; }
+.aamazon .quantity-control button { align-self: start; font-weight: 700; }
 .aamazon .btn-outline-secondary { --bs-btn-color: var(--bs-body-color); }
 .aamazon .facts {
     display: grid;
@@ -230,4 +233,46 @@
     .aamazon .market-actions > a { flex: 1 0 auto; padding-inline: .5rem; }
     .aamazon .facts { column-gap: 1rem; grid-template-columns: 35% minmax(0, 1fr); }
     .aamazon .term-fields { grid-template-columns: minmax(0, 1fr) 8.7rem; }
+}
+
+.aamazon .sales-totals {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: .85rem;
+}
+.aamazon .sales-totals a, .aamazon .sales-table a { color: inherit; text-decoration: none; }
+.aamazon .sales-totals a { padding: .85rem 1rem; border-inline-start: .25rem solid var(--bs-secondary-color); }
+.aamazon .sales-totals .sales-pipeline { border-inline-start-color: #4285de; }
+.aamazon .sales-totals .sales-completed { border-inline-start-color: #16a085; }
+.aamazon .sales-totals a:hover, .aamazon .sales-table td:has(a:hover) { background: var(--bs-tertiary-bg); }
+.aamazon .sales-table { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+.aamazon .sales-table a { display: flex; flex-direction: column; }
+.aamazon .sales-table a:hover strong { text-decoration: underline; }
+.aamazon .sales-table .sales-label { display: none; }
+.aamazon .sales-table .sales-pipeline { background: var(--bs-tertiary-bg); }
+@container market (width > 59rem) {
+    .aamazon .sales-table { border: 1px solid var(--bs-border-color); border-radius: var(--bs-border-radius-lg); overflow: hidden; table-layout: fixed; }
+    .aamazon .sales-table :is(td, th) { padding: .9rem .35rem; text-align: center; }
+    .aamazon .sales-table th:first-child { width: 24%; text-align: left; padding-left: 1rem; }
+    .aamazon .sales-table thead th { background: var(--bs-tertiary-bg); font-size: .85rem; }
+    .aamazon .sales-table tbody :is(td, th) { border-top: 1px solid var(--bs-border-color); }
+}
+@container market (max-width: 59rem) {
+    .aamazon .sales-table, .aamazon .sales-table .sales-label { display: block; }
+    .aamazon .sales-table thead { position: absolute; clip-path: inset(50%); }
+    .aamazon .sales-table tbody { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); gap: .85rem; }
+    .aamazon .sales-table tr { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--bs-border-color); border-radius: var(--bs-border-radius-lg); }
+    .aamazon .sales-table :is(th, td) { padding: .65rem 1rem; }
+    .aamazon .sales-table th, .aamazon .sales-table .sales-pipeline { grid-column: 1 / -1; }
+    .aamazon .sales-table td { border-top: 1px solid var(--bs-border-color); }
+    .aamazon .sales-table .sales-pipeline, .aamazon .sales-table a { display: flex; align-items: baseline; flex-direction: row; flex-wrap: wrap; column-gap: .4rem; }
+    .aamazon .sales-table .sales-pipeline { justify-content: space-between; }
+}
+@container market (max-width: 46rem) {
+    .aamazon .sales-totals { grid-template-columns: 1fr; gap: .5rem; }
+    .aamazon .sales-totals a { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .45rem .8rem; }
+    .aamazon .sales-totals a > div { flex-direction: column; flex-shrink: 0; align-items: end !important; gap: 0 !important; }
+    .aamazon .sales-totals .fs-3 { font-size: 1.1rem !important; }
+    .aamazon .sales-totals .text-body-secondary { font-size: .875rem; }
+    .aamazon .market-results td:last-child form.text-nowrap button { width: 100%; }
 }

@@ -33,8 +33,19 @@
     const total = market.querySelector("[data-unit-price]");
     if (total) {
         const quantity = total.closest("form").elements.quantity;
+        const steps = market.querySelectorAll("[data-quantity]");
+        steps.forEach(button => button.addEventListener("click", () => {
+            if (button.dataset.quantity === "1") quantity.stepUp();
+            else quantity.stepDown();
+            quantity.dispatchEvent(new Event("input", {bubbles: true}));
+        }));
         const unitCents = Math.round(Number(total.dataset.unitPrice) * 100);
         const update = () => {
+            steps.forEach(button => {
+                button.disabled = button.dataset.quantity === "1"
+                    ? quantity.valueAsNumber >= Number(quantity.max)
+                    : quantity.valueAsNumber <= Number(quantity.min);
+            });
             const cents = unitCents * quantity.valueAsNumber;
             const value = cents / 100;
             const valid = cents > 0 && cents <= 999999999999999 && quantity.validity.valid;

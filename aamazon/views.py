@@ -7,13 +7,13 @@ from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 from esi.decorators import token_required
 from kombu.exceptions import OperationalError
 
-from . import contracts, orders
+from . import contracts, orders, sales
 from .forms import ImportForm, ListingForm, PurchaseForm, TermsForm
 from .models import (
     Category,
@@ -23,6 +23,7 @@ from .models import (
     MarketSettings,
     Order,
     Status,
+    StockWatch,
 )
 from .tasks import check_source
 
@@ -61,9 +62,11 @@ def listings():
     return Listing.objects.select_related("seller__profile__main_character")
 
 
-def available():
-    return listings().filter(
-        active=True, seller__is_active=True, seller__profile__main_character__isnull=False
+def available(user):
+    return (
+        listings()
+        .annotate(watching=Exists(StockWatch.objects.filter(listing_id=OuterRef("pk"), user=user)))
+        .filter(active=True, seller__is_active=True, seller__profile__main_character__isnull=False)
     )
 
 
@@ -71,7 +74,7 @@ def available():
 def market(request, manage=False):
     if manage and not request.user.has_perm("aamazon.sell"):
         raise PermissionDenied
-    items = listings().filter(seller=request.user) if manage else available()
+    items = listings().filter(seller=request.user) if manage else available(request.user)
     query = request.GET.get("q", "").strip()[:120]
     category = request.GET.get("category", "")
     sort = request.GET.get("sort", "")
@@ -112,19 +115,37 @@ def edit_listing(request, pk=None):
         request.POST if request.method == "POST" else None,
         initial=ListingForm.initial_for(item) if item else {},
     )
+    if item and request.method == "POST":
+        try:
+            orders.check_revision(item, request.POST.get("revision"))
+            # A purchase or cancellation can change the count without changing the terms.
+            if request.POST.get("previous_stock", "") != (
+                "" if item.stock is None else str(item.stock)
+            ):
+                raise ValidationError(
+                    "Stock changed while you were editing. Review the current count before saving."
+                )
+        except ValidationError as exc:
+            messages.error(request, exc.message)
+            return redirect("aamazon:edit", pk)
     if form.is_valid():
         if item:
-            try:
-                orders.check_revision(item, request.POST.get("revision"))
-            except ValidationError as exc:
-                messages.error(request, exc.message)
-                return redirect("aamazon:edit", pk)
             item.revision += 1
         else:
             item = Listing(seller=request.user)
-        for field in ("title", "category", "description", "location", "price", "delivery_hours"):
+        for field in (
+            "title",
+            "category",
+            "description",
+            "location",
+            "price",
+            "delivery_hours",
+            "stock",
+        ):
             setattr(item, field, form.cleaned_data[field])
         item.save()
+        if pk:
+            orders.stock_changed(item)
         messages.success(request, "Listing updated." if pk else "Listing published.")
         return redirect("aamazon:listings")
     return page(
@@ -151,6 +172,7 @@ def toggle_listing(request, pk):
         item.active = not item.active
         item.revision += 1
         item.save()
+        orders.stock_changed(item)
         messages.success(
             request,
             "Listing published."
@@ -162,8 +184,40 @@ def toggle_listing(request, pk):
 
 @access
 @not_while_impersonating
+@require_POST
+@transaction.atomic
+def watch_stock(request, pk):
+    item = get_object_or_404(Listing.objects.select_for_update(), pk=pk)
+    if item.seller_id == request.user.pk:
+        raise PermissionDenied
+    action = request.POST.get("action")
+    if action == "unwatch":
+        StockWatch.objects.filter(listing=item, user=request.user).delete()
+        messages.success(request, "Stock alert cancelled.")
+    elif action == "watch":
+        if (
+            not item.active
+            or not item.seller.is_active
+            or not item.seller.profile.main_character_id
+        ):
+            messages.info(request, "This listing is no longer available.")
+            return redirect("aamazon:market")
+        if not item.sold_out:
+            messages.info(request, "This listing is already back in stock.")
+            return redirect("aamazon:checkout", item.pk)
+        StockWatch.objects.get_or_create(listing=item, user=request.user)
+        messages.success(request, "You’ll be notified once when this listing is back in stock.")
+    else:
+        raise PermissionDenied
+    if request.POST.get("source") == "checkout" and item.active:
+        return redirect("aamazon:checkout", item.pk)
+    return redirect("aamazon:market")
+
+
+@access
+@not_while_impersonating
 def checkout(request, pk=None):
-    item = get_object_or_404(available(), pk=pk) if pk is not None else None
+    item = get_object_or_404(available(request.user), pk=pk) if pk is not None else None
     if item and item.seller_id == request.user.pk:
         raise PermissionDenied
     form_class = PurchaseForm if item else ImportForm
@@ -175,6 +229,12 @@ def checkout(request, pk=None):
             order = orders.place_order(request.user, form.cleaned_data, item)
         except ValidationError as exc:
             form.add_error(None, exc)
+            if item:
+                item.refresh_from_db(fields=["stock"])
+                if item.stock is not None:
+                    form.fields["quantity"].widget.attrs["max"] = min(
+                        form.fields["quantity"].max_value, item.stock
+                    )
         else:
             messages.success(
                 request, "Order placed." if item else "Request sent to the import desk."
@@ -183,11 +243,28 @@ def checkout(request, pk=None):
     return page(
         request,
         "checkout",
-        "Place order" if item else "Request import",
+        ("Sold out" if item.sold_out else "Place order") if item else "Request import",
         "market" if item else "orders",
         item=item,
         form=form,
         policy=MarketSettings.get_solo(),
+    )
+
+
+@seller_only
+def summary(request):
+    totals, rows = sales.summary(request.user)
+    items = paginate(request, rows)
+    for row in items:
+        row["cells"] = sales.breakdown(row)
+    return page(
+        request,
+        "summary",
+        "Sales summary",
+        "summary",
+        items=items,
+        totals=totals,
+        columns=sales.COLUMNS,
     )
 
 
@@ -197,6 +274,7 @@ def order_list(request, desk=False):
     role = request.GET.get("role", "")
     status = request.GET.get("status", "")
     query = request.GET.get("q", "").strip()[:120]
+    selection = {}
     if desk:
         if not user.has_perm("aamazon.import_goods"):
             raise PermissionDenied
@@ -207,8 +285,27 @@ def order_list(request, desk=False):
             items = items.filter(buyer=user)
         elif role == "seller":
             items = items.filter(seller=user)
+            listing = request.GET.get("listing", "")
+            if (
+                listing.isascii()
+                and listing.isdigit()
+                and len(listing) <= 19
+                and int(listing) < 2**63
+            ):
+                selection = {"listing": listing}
+                items = items.filter(listing_id=listing)
+            elif request.GET.get("item") and request.GET.get("category"):
+                selection = {
+                    "item": request.GET["item"][:120],
+                    "category": request.GET["category"][:12],
+                }
+                items = items.filter(
+                    listing__isnull=True, title=selection["item"], category=selection["category"]
+                )
         if status in Status.values:
             items = items.filter(status=status)
+        elif status in sales.GROUPS:
+            items = items.filter(status__in=sales.GROUPS[status])
     if query:
         items = items.filter(
             Q(title__icontains=query)
@@ -232,6 +329,7 @@ def order_list(request, desk=False):
         status=status,
         q=query,
         statuses=Status.choices,
+        selection=selection,
     )
 
 

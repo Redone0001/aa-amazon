@@ -18,6 +18,7 @@ from aamazon.models import (
     ImporterRegistration,
     MarketSettings,
     Order,
+    StockWatch,
     order_reference,
 )
 
@@ -509,3 +510,81 @@ def test_delivery_admin_is_read_only(admin_client, sale, buyer):
     assert b"Order placed" in response.content and b"View order" not in response.content
     change = reverse("admin:aamazon_discorddelivery_change", args=[dm.pk])
     assert admin_client.post(change, {"state": State.SENT}).status_code == 403
+
+
+def test_restock_alerts_are_private_one_shot_and_recoverable(
+    guild,
+    buyer,
+    seller,
+    listing,
+    importer,
+    offline,
+    admin_client,
+    django_capture_on_commit_callbacks,
+):
+    post, delay = offline
+    listing.stock = 0
+    listing.save()
+    for user in (buyer, importer):
+        StockWatch.objects.create(user=user, listing=listing)
+    with django_capture_on_commit_callbacks(execute=True), transaction.atomic():
+        listing.stock = 5
+        listing.save()
+        orders.stock_changed(listing)
+        transaction.set_rollback(True)
+    assert not DiscordDelivery.objects.exists() and StockWatch.objects.count() == 2
+    with django_capture_on_commit_callbacks(execute=True), transaction.atomic():
+        listing.save()
+        orders.stock_changed(listing)
+        orders.stock_changed(listing)
+        delay.assert_not_called()
+    assert not Order.objects.exists() and not StockWatch.objects.exists()
+    assert delay.call_count == DiscordDelivery.objects.count() == 2
+    assert not DiscordDelivery.objects.filter(user=seller).exists()
+    assert discord.ready_deliveries().count() == 2
+    for user, uid in [(buyer, BUYER), (importer, IMPORTER)]:
+        dm = DiscordDelivery.objects.get(user=user, kind="RESTOCK")
+        embed = dm.payload["embeds"][0]
+        assert embed["title"] == "Back in stock" and listing.title in embed["description"]
+        assert embed["url"] == "https://auth.example.test" + path("checkout", listing.pk)
+        assert dm.payload["allowed_mentions"] == {"parse": []}
+        assert dm.payload["components"][0]["components"][0]["url"] == embed["url"]
+        tasks.deliver_discord(dm.pk)
+        tasks.deliver_discord(dm.pk)
+        dm.refresh_from_db()
+        assert dm.state == State.SENT and not dm.payload
+        assert post.call_count == 2 and post.call_args_list[0].kwargs["json"] == {
+            "recipient_id": str(uid)
+        }
+        post.reset_mock()
+    page = admin_client.get(reverse("admin:aamazon_discorddelivery_changelist"))
+    assert b"Back in stock" in page.content and listing.title.encode() in page.content
+
+
+@pytest.mark.parametrize("reason", ["paused", "depleted", "access", "unlinked", "repurchased"])
+def test_restock_rechecks_eligibility(guild, buyer, listing, offline, reason):
+    StockWatch.objects.create(user=buyer, listing=listing)
+    listing.stock = 2
+    listing.save()
+    orders.stock_changed(listing)
+    dm = DiscordDelivery.objects.get()
+    if reason == "paused":
+        listing.active = False
+        listing.save()
+    elif reason == "depleted":
+        listing.stock = 0
+        listing.save()
+    elif reason == "access":
+        buyer.user_permissions.clear()
+    elif reason == "unlinked":
+        MultiDiscordUser.objects.filter(user=buyer).delete()
+    elif reason == "repurchased":
+        orders.place_order(buyer, checkout(buyer), listing)
+        listing.refresh_from_db()
+        assert listing.stock == 0
+        listing.stock = 3
+        listing.save()
+    tasks.deliver_discord(dm.pk)
+    dm.refresh_from_db()
+    assert dm.state == State.SKIPPED and dm.payload == {}
+    offline[0].assert_not_called()

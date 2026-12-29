@@ -191,7 +191,6 @@ def message_payload(event, kind, *, buyer):
         "footer": {"text": plain(settings.SITE_NAME)[:100] or "Alliance Auth"},
         "timestamp": event.created_at.isoformat(),
     }
-    payload = {"embeds": [embed], "allowed_mentions": {"parse": []}}
     if released:
         path, label = reverse("aamazon:desk"), "Open import desk"
     elif invitation:
@@ -204,6 +203,28 @@ def message_payload(event, kind, *, buyer):
             label = "Review delivery"
         elif kind == Notice.REQUESTED:
             label = "View request"
+    return linked_message(embed, path, label)
+
+
+def restock_payload(listing, when):
+    embed = {
+        "author": {"name": "AAmazon  ·  Marketplace"},
+        "title": "Back in stock",
+        "description": f"**{plain(listing.title)}**\nYou asked for a stock alert. Check availability before ordering.",
+        "color": TEAL,
+        "fields": [
+            {"name": "Unit price", "value": exact_isk(listing.price), "inline": True},
+            {"name": "Location", "value": plain(listing.location), "inline": True},
+            {"name": "Delivery", "value": duration(listing.delivery_hours), "inline": True},
+        ],
+        "footer": {"text": plain(settings.SITE_NAME)[:100] or "Alliance Auth"},
+        "timestamp": when.isoformat(),
+    }
+    return linked_message(embed, reverse("aamazon:checkout", args=[listing.pk]), "View listing")
+
+
+def linked_message(embed, path, label):
+    payload = {"embeds": [embed], "allowed_mentions": {"parse": []}}
     if url := absolute_url(path):
         embed["url"] = url
         payload["components"] = [

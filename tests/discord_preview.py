@@ -4,8 +4,8 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from aamazon.embeds import Notice, message_payload
-from aamazon.models import Order, OrderEvent, Status
+from aamazon.embeds import Notice, message_payload, restock_payload
+from aamazon.models import Listing, Order, OrderEvent, Status
 
 WHEN = datetime(2026, 12, 29, 13, 30, tzinfo=UTC)
 
@@ -57,10 +57,23 @@ def example(kind, when=WHEN):
     }
 
 
+def restock_example(when=WHEN):
+    listing = Listing(
+        pk=12,
+        title="Scimitar · Shield logistics",
+        price=235000000,
+        location="Jita IV – Moon 4",
+        delivery_hours=6,
+        stock=5,
+    )
+    return {"buyer": restock_payload(listing, when), "seller": None, "importing": False}
+
+
 def test_export_previews(settings):
     settings.SITE_URL = "https://auth.example.test"
     settings.SITE_NAME = "Aurora Alliance"
     examples = {kind.name: example(kind) for kind in Notice}
+    examples["RESTOCK"] = restock_example()
     for sides in examples.values():
         for payload in (sides["buyer"], sides["seller"]):
             if payload:

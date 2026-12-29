@@ -44,18 +44,20 @@ class DiscordDeliveryAdmin(admin.ModelAdmin):
         "detail",
     )
     list_filter = ("state",)
-    list_select_related = ("event__order", "user")
+    list_select_related = ("event__order", "restock", "user")
     list_display_links = None
     ordering = ("-pk",)
-    search_fields = ("event__order__reference", "user__username")
+    search_fields = ("event__order__reference", "restock__title", "user__username")
     exclude = ("payload",)
 
-    @admin.display(description="Order")
+    @admin.display(description="Order or listing")
     def reference(self, obj):
-        return obj.event.order.reference
+        return obj.event.order.reference if obj.event_id else obj.restock.title
 
     @admin.display(description="Event")
     def event_title(self, obj):
+        if obj.restock_id:
+            return "Back in stock"
         notice = Notice.__members__.get(obj.kind)
         return notice.title if notice else obj.kind
 

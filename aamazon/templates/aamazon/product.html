@@ -2,7 +2,16 @@
 <div class="d-flex align-items-center gap-3">
     <span class="product-icon product-{{ item.category }}"><i class="fa-solid fa-{{ item.category|category_icon }}" aria-hidden="true"></i></span>
     <div>
-        <div class="fw-bold">{{ item.title }}</div>
-        <div class="text-body-secondary small">{{ item.get_category_display }}{% if item.quantity > 1 %} × {{ item.quantity }}{% endif %}{% if items and item.reference %} · {{ item.reference }}{% endif %}</div>
+        <div class="fw-bold">
+            {% if show_stock and item.sold_out and item.seller_id != user.pk %}
+                <a class="text-reset" href="{% url 'aamazon:checkout' item.pk %}">{{ item.title }}</a>
+            {% else %}{{ item.title }}{% endif %}
+        </div>
+        <div class="text-body-secondary small">
+            {{ item.get_category_display }}{% if item.quantity > 1 %} × {{ item.quantity }}{% endif %}{% if items and item.reference %} · {{ item.reference }}{% endif %}
+            {% if show_stock %}
+                · {% if item.sold_out %}<span class="order-state state-quoted">Sold out</span>{% elif item.stock != None %}{{ item.stock }} available{% else %}Unlimited{% endif %}
+            {% endif %}
+        </div>
     </div>
 </div>

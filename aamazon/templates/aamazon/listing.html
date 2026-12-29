@@ -1,10 +1,13 @@
 {% extends "aamazon/base.html" %}
-{% load django_bootstrap5 %}
+{% load django_bootstrap5 l10n %}
 {% block market_content %}
 <h2 class="h4 fw-bold mb-3">{{ title }}</h2>
 <form method="post">
     {% csrf_token %}
-    {% if item %}<input type="hidden" name="revision" value="{{ item.revision }}">{% endif %}
+    {% if item %}
+        <input type="hidden" name="revision" value="{{ item.revision|unlocalize }}">
+        <input type="hidden" name="previous_stock" value="{{ item.stock|default_if_none:''|unlocalize }}">
+    {% endif %}
     <div class="market-split">
         <section class="market-panel">
             <h3 class="h5 fw-bold mb-3">Listing details</h3>
@@ -16,6 +19,7 @@
         <section class="market-panel">
             <h3 class="h5 fw-bold mb-3">Price and delivery</h3>
             {% include "aamazon/terms.html" with price_label="Price per unit" %}
+            {% bootstrap_field form.stock %}
             <p class="small text-body-secondary border-top pt-3">
                 {% if item %}Changes only apply to new orders.{% if not item.active %} Saving keeps the listing paused.{% endif %}
                 {% else %}Your listing will appear under {{ user.profile.main_character.character_name }}. Buyers can order more than one unit.{% endif %}

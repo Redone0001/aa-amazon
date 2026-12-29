@@ -11,7 +11,7 @@ from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from . import __version__
-from .embeds import Notice, message_payload
+from .embeds import Notice, message_payload, restock_payload
 from .models import DiscordDelivery, ImporterRegistration, MarketSettings, Status
 
 logger = logging.getLogger(__name__)
@@ -60,6 +60,35 @@ def _enqueue(event, kind, former_seller_id, importer_ids):
             transaction.on_commit(lambda pk=delivery.pk: deliver_discord.delay(pk), robust=True)
 
 
+def queue_restock(listing, users):
+    """Use the same durable queue without creating an order for a stock alert."""
+    if not apps.is_installed("aadiscordmultiverse") or not users:
+        return
+    from .tasks import deliver_discord
+
+    try:
+        with transaction.atomic():
+            guild_id = MarketSettings.get_solo().discord_guild_id
+            if not guild_id:
+                return
+            when = timezone.now()
+            payload = restock_payload(listing, when)
+            for user in users:
+                delivery = DiscordDelivery.objects.create(
+                    user=user,
+                    restock=listing,
+                    restocked_at=when,
+                    guild_id=guild_id,
+                    kind="RESTOCK",
+                    payload=payload,
+                )
+                transaction.on_commit(lambda pk=delivery.pk: deliver_discord.delay(pk), robust=True)
+    except Exception as exc:
+        logger.error(
+            "Could not queue stock alert for listing %s (%s)", listing.pk, type(exc).__name__
+        )
+
+
 def ready_deliveries():
     """Keep messages in event order without filling the recovery batch with blocked rows."""
     earlier = DiscordDelivery.objects.filter(
@@ -76,8 +105,13 @@ def ready_deliveries():
 @transaction.atomic
 def claim(pk):
     """A short lease prevents duplicate workers without holding locks during HTTP."""
-    delivery = ready_deliveries().select_for_update().filter(pk=pk).first()
-    if delivery is None:
+    # Lock only the delivery row. A restock has no related order to lock.
+    delivery = (
+        DiscordDelivery.objects.select_for_update()
+        .filter(pk=pk, state=State.PENDING, next_attempt_at__lte=timezone.now())
+        .first()
+    )
+    if delivery is None or (delivery.event_id and not ready_deliveries().filter(pk=pk).exists()):
         return None
     delivery.next_attempt_at = timezone.now() + timedelta(minutes=2)
     delivery.attempts += 1
@@ -91,7 +125,6 @@ def recipient(delivery):
     from aadiscordmultiverse.models import DiscordManagedServer, MultiDiscordUser
 
     user = delivery.user
-    order = delivery.event.order
     if (
         MarketSettings.get_solo().discord_guild_id != delivery.guild_id
         or not user.is_active
@@ -99,6 +132,46 @@ def recipient(delivery):
         or not DiscordManagedServer.user_can_access_guild(user, delivery.guild_id)
     ):
         return None
+    if delivery.restock_id:
+        listing = delivery.restock
+        if (
+            not listing.active
+            or listing.sold_out
+            or listing.seller_id == user.pk
+            or not listing.seller.has_perms(("aamazon.basic_access", "aamazon.sell"))
+            or not listing.seller.profile.main_character_id
+        ):
+            return None
+        occurred_at = delivery.restocked_at
+    else:
+        occurred_at = delivery.event.created_at
+        if not can_receive_order(delivery, user):
+            return None
+
+    # A new or ambiguous link must never receive a previous account's pending DMs.
+    links = list(
+        MultiDiscordUser.objects.filter(
+            user=user, guild_id=delivery.guild_id, activated__isnull=False
+        ).values_list("uid", "activated")[:2]
+    )
+    if len(links) != 1:
+        return None
+    uid, activated = links[0]
+    if uid <= 0 or activated > occurred_at:
+        return None
+    if (
+        MultiDiscordUser.objects.filter(
+            guild_id=delivery.guild_id, uid=uid, activated__isnull=False
+        )
+        .exclude(user=user)
+        .exists()
+    ):
+        return None
+    return uid
+
+
+def can_receive_order(delivery, user):
+    order = delivery.event.order
     if delivery.kind == Notice.REQUESTED.name and user.pk != order.buyer_id:
         # A first quote, withdrawal or new opt-in must invalidate delayed invitations.
         if (
@@ -110,33 +183,13 @@ def recipient(delivery):
             or not user.has_perm("aamazon.import_goods")
             or not ImporterRegistration.for_request(delivery.event).filter(user=user).exists()
         ):
-            return None
+            return False
     elif user.pk not in (order.buyer_id, order.seller_id) and not (
         delivery.kind in (Notice.QUOTE_DECLINED.name, Notice.RETRACTED.name)
         and user.has_perm("aamazon.import_goods")
     ):
-        return None
-
-    # A new or ambiguous link must never receive a previous account's pending DMs.
-    links = list(
-        MultiDiscordUser.objects.filter(
-            user=user, guild_id=delivery.guild_id, activated__isnull=False
-        ).values_list("uid", "activated")[:2]
-    )
-    if len(links) != 1:
-        return None
-    uid, activated = links[0]
-    if uid <= 0 or activated > delivery.event.created_at:
-        return None
-    if (
-        MultiDiscordUser.objects.filter(
-            guild_id=delivery.guild_id, uid=uid, activated__isnull=False
-        )
-        .exclude(user=user)
-        .exists()
-    ):
-        return None
-    return uid
+        return False
+    return True
 
 
 class SendError(Exception):

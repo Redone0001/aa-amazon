@@ -6,16 +6,16 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Use the theme switch in either gallery to compare the same screen in Darkly and Flatly. Version 0.3.0 adds [importer registration](#import-alerts). Apply migration `0003_importer_registration` before reloading AA. It creates an empty registration table. Existing permissions, orders and Discord settings stay in place.
+Use the theme switch in either gallery to compare the same screen in Darkly and Flatly. Version 0.4.0 adds a private [sales summary](#sales-summary), stock limits and [back-in-stock alerts](#stock-and-alerts). Apply migration `0004_stock_and_alerts`, collect static files and reload AA, workers and Beat. Existing listings start with unlimited stock. No new permissions or schedules are needed.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.3.0-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.4.0-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.3.0) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.4.0) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.3.0/aa_amazon-0.3.0-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.4.0/aa_amazon-0.4.0-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -49,7 +49,7 @@ AA adds the **AAmazon** menu item and mounts the app at `/aamazon/`. Give users 
 | Permission | Access |
 | --- | --- |
 | `aamazon.basic_access` | Browse, purchase, request imports and view personal orders |
-| `aamazon.sell` | In addition to basic access, publish, edit and pause offers |
+| `aamazon.sell` | In addition to basic access, publish, edit and pause offers, set stock and see your sales summary |
 | `aamazon.import_goods` | In addition to basic access, view the import desk, quote requests and opt in to alerts |
 
 Both seller roles can connect contract sources. Only grant the importer role to people who may see open requests, including their item lists, appraisal links, delivery locations and notes.
@@ -87,6 +87,7 @@ Both participants receive their own copy, including the person who took the acti
 
 | Event | DM recipients and destination |
 | --- | --- |
+| Watched listing back in stock | Each subscribed buyer once, with a **View listing** link |
 | Listing ordered, declined or withdrawn | Buyer and seller, with a link to the order |
 | Import requested | Buyer confirmation and a separate **Review request** invitation for each registered importer except the buyer. |
 | Quote submitted or accepted | Buyer and importer. The buyer can open **Review quote** from the offer. |
@@ -117,6 +118,24 @@ The [seller’s order page](docs/screenshots/darkly/delivery.png) includes the s
 
 Prices are precise to 0.01 ISK, with a maximum order total of 9,999,999,999,999.99 ISK. Compact prices are rounded for browsing. Checkout and contract instructions show the full amount. A quantity can be 1–10,000 and a delivery estimate can be 1 hour to 365 days.
 
+### Stock and alerts
+
+Sellers set **Available stock** when creating or editing a listing. Enter the number of additional units buyers can order now. Use zero for sold out, or leave it blank for unlimited stock. If a sale or cancellation changes stock while a seller edits a listing, AAmazon asks them to review the new count.
+
+Buyers can type a quantity or use **−** and **+**. The exact total updates as they change the quantity. At checkout the server locks the listing and checks the remaining stock. It reserves all requested units together when placing the order. Repeating the same checkout only creates one order. A withdrawal or seller decline restores the reserved units. Contract issuance, reopening and completion leave the stock count unchanged. Orders placed with unlimited stock have no reserved units to return.
+
+Sold-out listings stay visible. Select **Notify me** for an AA alert and, if configured, a Discord DM. Use **Cancel alert** to opt out. Alerts go out once when the seller restocks, changes to unlimited stock or a cancellation frees units. A paused listing waits until it is published again. An alert does not reserve anything.
+
+[Buy five ships](docs/screenshots/darkly/checkout.png) · [Stock alert](docs/screenshots/darkly/sold-out.png) · [Discord stock alert](docs/discord-stock.png)
+
+### Sales summary
+
+**AAmazon → Summary** shows only sales assigned to the signed-in seller. Select a count to open the corresponding orders. One order for five ships counts as five units and one order. The pipeline combines outstanding quotes, orders in progress and sent contracts. Completed, withdrawn and declined orders are counted separately.
+
+Listings keep separate rows even if they share a title. The summary uses the current listing name and includes earlier sales when a listing is renamed or paused. Assigned imports are grouped by request title, each counting as one unit. Unquoted requests have no seller and remain on the import desk.
+
+[Desktop summary](docs/screenshots/darkly/summary.png) · [Phone summary](docs/screenshots/darkly/summary-mobile.png)
+
 ### Imports
 
 A buyer selects **Request import**, pastes a single `https://janice.e-351.com/a/…` appraisal link or a plain item list, and chooses a recipient and destination. The importer opens the shared link or reads the pasted list. AAmazon stores the link without fetching the appraisal, exposing API keys or calculating a markup.
@@ -139,6 +158,7 @@ In a development virtual environment with the AA build prerequisites installed, 
 ```sh
 python -m pip install -e '.[test]'
 python -m pytest -q
+python -m pytest -q --ds=tests.settings_race tests/concurrency.py
 python -m django check --settings=tests.settings
 python -m django makemigrations aamazon --check --dry-run --settings=tests.settings
 ruff check aamazon tests
@@ -146,7 +166,7 @@ ruff format --check aamazon tests
 python -m build --wheel
 ```
 
-The test settings use SQLite, memory caching, the AA URL hooks and the native AA templates. The test settings are for local use only. The optional schema check exercises both paginated operations through django-esi with simulated HTTP replies and the [public ESI specification](https://esi.evetech.net/meta/openapi.json). It does not need a real token.
+The race tests exercise competing buyers and duplicate submissions with separate file-backed SQLite connections and immediate transactions. The test settings use SQLite, memory caching, the AA URL hooks and the native AA templates. The test settings are for local use only. The optional schema check exercises both paginated operations through django-esi with simulated HTTP replies and the [public ESI specification](https://esi.evetech.net/meta/openapi.json). It does not need a real token.
 
 ```sh
 mkdir -p .review
@@ -163,7 +183,7 @@ python -m pytest -q tests/discord_preview.py
 
 ### Optional webhook preview
 
-From the checkout, run `python -m tests.webhook_preview` for a dry run. Add `--send` to post 26 fictional messages to an authorized Discord test channel. The script asks for the webhook in a hidden terminal prompt. It suppresses mentions and push notifications, uses demo links under `auth.example.test` and verifies each returned message ID, embed and button via [Discord's webhook API](https://docs.discord.com/developers/resources/webhook#execute-webhook). If interrupted, check the last numbered message in the channel before using `--start N` to resume. This exercises the channel rendering separately from Multiverse account selection and DM permissions.
+From the checkout, run `python -m tests.webhook_preview` for a dry run. Add `--send` to post 27 fictional messages to an authorized Discord test channel. The script asks for the webhook in a hidden terminal prompt. It suppresses mentions and push notifications, uses demo links under `auth.example.test` and verifies each returned message ID, embed and button via [Discord's webhook API](https://docs.discord.com/developers/resources/webhook#execute-webhook). If interrupted, check the last numbered message in the channel before using `--start N` to resume. This exercises the channel rendering separately from Multiverse account selection and DM permissions.
 
 ### Browser previews
 

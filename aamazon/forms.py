@@ -6,7 +6,7 @@ from django import forms
 from django.core import signing
 from django.core.exceptions import ValidationError
 
-from .models import MAX_HOURS, MAX_ISK, Category, order_reference
+from .models import MAX_HOURS, MAX_ISK, MAX_QUANTITY, Category, order_reference
 
 SCALES = {"M": 10**6, "B": 10**9, "ISK": 1}
 
@@ -45,6 +45,14 @@ class TermsForm(forms.Form):
 
 
 class ListingForm(TermsForm):
+    stock = forms.IntegerField(
+        label="Available stock",
+        min_value=0,
+        max_value=2**63 - 1,
+        required=False,
+        widget=forms.NumberInput(attrs={"placeholder": "Unlimited"}),
+        help_text="Enter units still available to order. Leave blank for unlimited stock or enter 0 for sold out.",
+    )
     title = forms.CharField(
         max_length=120,
         label="Listing title",
@@ -78,6 +86,7 @@ class ListingForm(TermsForm):
         days = listing.delivery_hours % 24 == 0
         return {
             "title": listing.title,
+            "stock": listing.stock,
             "category": listing.category,
             "location": listing.location,
             "description": listing.description,
@@ -134,7 +143,13 @@ class RequestForm(forms.Form):
 
 
 class PurchaseForm(RequestForm):
-    quantity = forms.IntegerField(min_value=1, max_value=10000, initial=1)
+    quantity = forms.IntegerField(min_value=1, max_value=MAX_QUANTITY, initial=1)
+
+    def __init__(self, data=None, *, user, listing):
+        super().__init__(data, user=user, listing=listing)
+        if listing.stock is not None:
+            # The server rechecks the stock under the listing lock at order time.
+            self.fields["quantity"].widget.attrs["max"] = min(MAX_QUANTITY, listing.stock)
 
 
 class ImportForm(RequestForm):

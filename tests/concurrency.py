@@ -1,0 +1,57 @@
+"""Run with --ds=tests.settings_race. Overlap independent checkouts for the last units."""
+
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+import pytest
+from django.core.exceptions import ValidationError
+from django.db import connections
+
+from aamazon import orders
+from aamazon.models import Listing, Order, order_reference
+
+from .helpers import pilot
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("retry", [False, True])
+def test_last_five_units(retry):
+    seller = pilot("Store", 99901, "basic_access", "sell")
+    buyer = pilot("First", 99902, "basic_access")
+    other = buyer if retry else pilot("Second", 99903, "basic_access")
+    item = Listing.objects.create(
+        seller=seller,
+        title="Hull",
+        category="ship",
+        location="Jita",
+        price=100,
+        delivery_hours=2,
+        stock=5,
+    )
+    ticket = order_reference()
+    ready = Barrier(2, timeout=10)
+
+    def checkout(user, reference):
+        try:
+            snapshot = Listing.objects.get(pk=item.pk)
+            assert snapshot.stock == 5
+            data = dict(
+                recipient=user.profile.main_character, ticket=reference, quantity=5, note=""
+            )
+            ready.wait()
+            return orders.place_order(user, data, snapshot).pk
+        except ValidationError as error:
+            assert "sold out" in error.message
+            return None
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(checkout, buyer, ticket)
+        second = pool.submit(checkout, other, ticket if retry else order_reference())
+        results = [first.result(timeout=30), second.result(timeout=30)]
+    order = Order.objects.get()
+    item.refresh_from_db()
+    assert item.stock == 0 and order.quantity == 5 and order.events.count() == 1
+    assert results.count(order.pk) == (2 if retry else 1)
+    assert results.count(None) == (0 if retry else 1)

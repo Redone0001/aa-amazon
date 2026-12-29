@@ -9,6 +9,7 @@ from solo.models import SingletonModel
 
 MAX_ISK = Decimal("9999999999999.99")
 MAX_HOURS = 365 * 24
+MAX_QUANTITY = 10000
 
 
 def order_reference():
@@ -79,6 +80,7 @@ class Listing(models.Model):
         validators=[MinValueValidator(1), MaxValueValidator(MAX_HOURS)]
     )
     active = models.BooleanField(default=True)
+    stock = models.PositiveBigIntegerField(null=True, blank=True)
     revision = models.PositiveIntegerField(default=1)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -101,6 +103,23 @@ class Listing(models.Model):
     @property
     def seller_name(self):
         return self.seller.profile.main_character.character_name
+
+    @property
+    def sold_out(self):
+        return self.stock == 0
+
+
+class StockWatch(models.Model):
+    """A buyer's one-time request for the next available unit of a listing."""
+
+    listing = models.ForeignKey(Listing, on_delete=models.CASCADE)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+
+    class Meta:
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=["listing", "user"], name="aamazon_stock_watch")
+        ]
 
 
 class Status(models.TextChoices):
@@ -140,6 +159,8 @@ class Order(models.Model):
     janice_url = models.URLField(blank=True)
     note = models.TextField(blank=True, max_length=1000)
     quantity = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
+    # Orders placed while unlimited never return units to a later limited stock.
+    from_stock = models.BooleanField(default=False, db_default=False)
     unit_price = models.DecimalField(max_digits=15, decimal_places=2, null=True)
     delivery_hours = models.PositiveIntegerField(null=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -216,7 +237,9 @@ class DiscordDelivery(models.Model):
         SKIPPED = "skipped", "Skipped"
         FAILED = "failed", "Failed"
 
-    event = models.ForeignKey(OrderEvent, on_delete=models.CASCADE)
+    event = models.ForeignKey(OrderEvent, null=True, on_delete=models.CASCADE)
+    restock = models.ForeignKey(Listing, null=True, on_delete=models.CASCADE)
+    restocked_at = models.DateTimeField(null=True)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     guild_id = models.PositiveBigIntegerField()
     kind = models.CharField(max_length=32)
@@ -233,6 +256,21 @@ class DiscordDelivery(models.Model):
         verbose_name_plural = "Discord deliveries"
         constraints = [
             models.UniqueConstraint(fields=["event", "user"], name="aamazon_one_dm_per_user_event"),
+            models.UniqueConstraint(
+                fields=["restock", "restocked_at", "user"], name="aamazon_one_dm_per_restock"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    event__isnull=False, restock__isnull=True, restocked_at__isnull=True
+                )
+                | models.Q(
+                    event__isnull=True,
+                    restock__isnull=False,
+                    restocked_at__isnull=False,
+                    kind="RESTOCK",
+                ),
+                name="aamazon_delivery_source",
+            ),
         ]
 
 

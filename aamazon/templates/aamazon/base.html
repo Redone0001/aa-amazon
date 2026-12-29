@@ -26,6 +26,7 @@
         <a {% if section == "market" %}aria-current="page"{% endif %} href="{% url 'aamazon:market' %}">Marketplace</a>
         <a {% if section == "orders" %}aria-current="page"{% endif %} href="{% url 'aamazon:orders' %}">My orders</a>
         {% if perms.aamazon.sell %}
+            <a {% if section == "summary" %}aria-current="page"{% endif %} href="{% url 'aamazon:summary' %}">Summary</a>
             <a {% if section == "listings" %}aria-current="page"{% endif %} href="{% url 'aamazon:listings' %}">My listings</a>
         {% endif %}
         {% if perms.aamazon.import_goods %}
