@@ -1,5 +1,6 @@
 from allianceauth.authentication.decorators import permissions_required
 from allianceauth.impersonate.decorators import not_while_impersonating
+from django.apps import apps
 from django.contrib import messages
 from django.contrib.auth.decorators import permission_required
 from django.core.cache import cache
@@ -14,11 +15,22 @@ from kombu.exceptions import OperationalError
 
 from . import contracts, orders
 from .forms import ImportForm, ListingForm, PurchaseForm, TermsForm
-from .models import Category, ContractSource, Listing, MarketSettings, Order, Status
+from .models import (
+    Category,
+    ContractSource,
+    ImporterRegistration,
+    Listing,
+    MarketSettings,
+    Order,
+    Status,
+)
 from .tasks import check_source
 
 access = permission_required("aamazon.basic_access", raise_exception=True)
 seller_only = permission_required(("aamazon.basic_access", "aamazon.sell"), raise_exception=True)
+importer_only = permission_required(
+    ("aamazon.basic_access", "aamazon.import_goods"), raise_exception=True
+)
 fulfiller = permissions_required(("aamazon.sell", "aamazon.import_goods"), raise_exception=True)
 
 
@@ -212,11 +224,40 @@ def order_list(request, desk=False):
         "desk" if desk else "orders",
         items=paginate(request, items),
         desk=desk,
+        registered=desk and ImporterRegistration.objects.filter(user=user).exists(),
+        discord_enabled=desk
+        and apps.is_installed("aadiscordmultiverse")
+        and bool(MarketSettings.get_solo().discord_guild_id),
         role=role,
         status=status,
         q=query,
         statuses=Status.choices,
     )
+
+
+@importer_only
+@not_while_impersonating
+@require_POST
+def importer_registration(request):
+    action = request.POST.get("action")
+    if action == "register":
+        ImporterRegistration.objects.get_or_create(user=request.user)
+        messages.success(request, "Registered for new import requests.")
+    elif action == "unregister":
+        ImporterRegistration.objects.filter(user=request.user).delete()
+        messages.success(request, "New import alerts are off. You can still quote requests.")
+    else:
+        raise PermissionDenied
+    return redirect("aamazon:desk")
+
+
+@importer_only
+def review_request(request, pk):
+    """A different importer may already have quoted by the time an alert is opened."""
+    if orders.visible_orders(request.user).filter(pk=pk, category="import").exists():
+        return redirect("aamazon:order", pk)
+    messages.info(request, "This request is no longer available for a quote.")
+    return redirect("aamazon:desk")
 
 
 @access

@@ -12,26 +12,26 @@ from django.utils import timezone
 
 from . import __version__
 from .embeds import Notice, message_payload
-from .models import DiscordDelivery, MarketSettings
+from .models import DiscordDelivery, ImporterRegistration, MarketSettings, Status
 
 logger = logging.getLogger(__name__)
 State = DiscordDelivery.State
 MAX_ATTEMPTS = 5
 
 
-def queue_event(event, kind, former_seller_id=None):
+def queue_event(event, kind, former_seller_id=None, *, importer_ids=()):
     """Snapshot each participant's view inside the order transaction. Publish only IDs."""
     if not apps.is_installed("aadiscordmultiverse"):
         return
     try:
         # A local notification error must not roll back a purchase or an ESI update.
         with transaction.atomic():
-            _enqueue(event, kind, former_seller_id)
+            _enqueue(event, kind, former_seller_id, importer_ids)
     except Exception as exc:
         logger.error("Could not queue Discord for event %s (%s)", event.pk, type(exc).__name__)
 
 
-def _enqueue(event, kind, former_seller_id):
+def _enqueue(event, kind, former_seller_id, importer_ids):
     guild_id = MarketSettings.get_solo().discord_guild_id
     if not guild_id:
         return
@@ -39,16 +39,21 @@ def _enqueue(event, kind, former_seller_id):
     from .tasks import deliver_discord
 
     order = event.order
-    for user_id in (order.buyer_id, order.seller_id or former_seller_id):
+    others = importer_ids if kind is Notice.REQUESTED else (order.seller_id or former_seller_id,)
+    payloads = {}
+    for user_id in (order.buyer_id, *others):
         if user_id is None:
             continue
+        buyer = user_id == order.buyer_id
+        if buyer not in payloads:
+            payloads[buyer] = message_payload(event, kind, buyer=buyer)
         delivery, created = DiscordDelivery.objects.get_or_create(
             event=event,
             user_id=user_id,
             defaults={
                 "guild_id": guild_id,
                 "kind": kind.name,
-                "payload": message_payload(event, kind, buyer=user_id == order.buyer_id),
+                "payload": payloads[buyer],
             },
         )
         if created:
@@ -94,7 +99,19 @@ def recipient(delivery):
         or not DiscordManagedServer.user_can_access_guild(user, delivery.guild_id)
     ):
         return None
-    if user.pk not in (order.buyer_id, order.seller_id) and not (
+    if delivery.kind == Notice.REQUESTED.name and user.pk != order.buyer_id:
+        # A first quote, withdrawal or new opt-in must invalidate delayed invitations.
+        if (
+            not order.is_import
+            or order.status != Status.REQUESTED
+            or order.revision != 1
+            or not order.buyer_id
+            or not order.buyer.is_active
+            or not user.has_perm("aamazon.import_goods")
+            or not ImporterRegistration.for_request(delivery.event).filter(user=user).exists()
+        ):
+            return None
+    elif user.pk not in (order.buyer_id, order.seller_id) and not (
         delivery.kind in (Notice.QUOTE_DECLINED.name, Notice.RETRACTED.name)
         and user.has_perm("aamazon.import_goods")
     ):

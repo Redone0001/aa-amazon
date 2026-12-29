@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from .discord import queue_event
 from .embeds import Notice, absolute_url
-from .models import MAX_ISK, Listing, MarketSettings, Order, Status
+from .models import MAX_ISK, ImporterRegistration, Listing, MarketSettings, Order, Status
 
 
 def visible_orders(user):
@@ -33,15 +33,28 @@ def check_revision(obj, revision):
 
 def record(order, actor, message, *recipients, kind, former_seller_id=None):
     event = order.events.create(actor=actor, message=message)
-    queue_event(event, kind, former_seller_id)
-    path = reverse("aamazon:order", args=[order.pk])
+    if kind is Notice.REQUESTED:
+        registrations = ImporterRegistration.for_request(event).select_related(
+            "user__profile__state"
+        )
+        recipients = [
+            entry.user
+            for entry in registrations
+            if entry.user.has_perms(("aamazon.basic_access", "aamazon.import_goods"))
+        ]
+        queue_event(event, kind, importer_ids=[user.pk for user in recipients])
+        path = reverse("aamazon:review_request", args=[order.pk])
+        message = "A new import request is ready for a quote."
+        title = f"AAmazon · New import request · {order.reference}"
+    else:
+        queue_event(event, kind, former_seller_id)
+        path = reverse("aamazon:order", args=[order.pk])
+        title = f"AAmazon · {order.reference}"
     url = absolute_url(path) or path
     for user in recipients:
         if user:
             transaction.on_commit(
-                lambda user=user: notify.info(
-                    user, f"AAmazon · {order.reference}", f"{message}\n{url}"
-                ),
+                lambda user=user: notify.info(user, title, f"{message}\n{url}"),
                 robust=True,
             )
 

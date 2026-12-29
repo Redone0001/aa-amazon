@@ -42,6 +42,30 @@ class Category(models.TextChoices):
     OTHER = "other", "Other"
 
 
+class ImporterRegistration(models.Model):
+    """One opt-in per AA account, independent of the current main character."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        primary_key=True,
+        related_name="aamazon_importer",
+    )
+    registered_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        default_permissions = ()
+
+    @classmethod
+    def for_request(cls, event):
+        """Only registrations already active when another buyer submitted the request."""
+        return cls.objects.filter(
+            registered_at__lte=event.created_at,
+            user__is_active=True,
+            user__profile__main_character__isnull=False,
+        ).exclude(user_id=event.order.buyer_id)
+
+
 class Listing(models.Model):
     seller = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     title = models.CharField(max_length=120)

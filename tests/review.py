@@ -2,15 +2,17 @@
 
 import os
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import urlparse
 
 import pytest
+from django.apps import apps
 from django.contrib.staticfiles import finders
 from django.test import Client
 from playwright.sync_api import sync_playwright
 
 from aamazon import contracts, orders
-from aamazon.models import Listing, order_reference
+from aamazon.models import Listing, MarketSettings, order_reference
 
 from .helpers import contract_for, path, pilot, token_for
 
@@ -129,7 +131,11 @@ def test_market_theme(live_server, settings, theme, width, height):
     iris, rhea = session(main), session(seller)
     logo = [finders.find(f"allianceauth/icons/favicon-{px}x{px}.png") for px in (96, 32)]
     screenshots.mkdir(exist_ok=True, parents=True)
-    with sync_playwright() as playwright:
+    if apps.is_installed("aadiscordmultiverse"):
+        config = MarketSettings.get_solo()
+        config.discord_guild_id = 100000000000000001
+        config.save()
+    with patch("aamazon.tasks.deliver_discord.delay"), sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
         mobile = width < 600
         errors = []
@@ -261,7 +267,13 @@ def test_market_theme(live_server, settings, theme, width, height):
         page.get_by_text("Waiting for an importer").wait_for()
         visit("desk")
         capture("desk")
-        visit("order", open_request.pk)
+        page.get_by_role("button", name="Register as importer").click()
+        page.get_by_role("button", name="Unregister").wait_for()
+        visit("desk")
+        capture("desk-registered")
+        page.get_by_role("button", name="Unregister").click()
+        page.get_by_role("button", name="Register as importer").wait_for()
+        visit("review_request", open_request.pk)
         page.locator("#id_amount").fill("156")
         page.locator("#id_duration").fill("1")
         page.locator("#id_unit").select_option("days")

@@ -2,7 +2,25 @@
 {% load aamazon tz %}
 {% block market_content %}
 {% if desk %}
-    <p>These requests need an importer. Your quotes and accepted imports appear in <a href="{% url 'aamazon:orders' %}?role=seller">My orders</a>.</p>
+    <form method="post" action="{% url 'aamazon:importer_registration' %}" class="market-panel p-3 d-flex align-items-center justify-content-between gap-3 flex-wrap mb-4">
+        {% csrf_token %}
+        <div>
+            <h2 class="h6 fw-bold mb-1">
+                <i class="fa-solid fa-bell{% if not registered %}-slash{% endif %} me-2" aria-hidden="true"></i>New import alerts
+                {% if registered %}<span class="order-state state-completed ms-1">On</span>{% else %}<span class="order-state ms-1">Off</span>{% endif %}
+            </h2>
+            <p class="small text-body-secondary mb-0">
+                {% if registered %}You’ll get{% else %}Register to get{% endif %} an AA notification when another pilot requests an import.
+                {% if discord_enabled %}<br>Discord DMs require a linked account.{% endif %}
+            </p>
+        </div>
+        {% if registered %}
+            <button type="submit" class="btn btn-outline-secondary" name="action" value="unregister">Unregister</button>
+        {% else %}
+            <button type="submit" class="btn btn-primary" name="action" value="register">Register as importer</button>
+        {% endif %}
+    </form>
+    <p>View quotes and imports in <a href="{% url 'aamazon:orders' %}?role=seller">My orders</a>.</p>
 {% endif %}
 <form method="get" class="market-filter mb-3" role="search">
     <div class="search-wrap"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>

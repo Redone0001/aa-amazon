@@ -10,14 +10,14 @@ from .webhook_preview import endpoint, messages, post, verify
 
 def test_all_event_roles_quiet_and_fictional():
     batch = list(messages())
-    assert len(batch) == 25
+    assert len(batch) == 26
     assert {kind for kind, _, _ in batch} == {notice.name for notice in Notice}
     for _, _, payload in batch:
         assert payload["flags"] == 4096 and payload["allowed_mentions"] == {"parse": []}
         assert payload["embeds"][0]["url"].startswith("https://auth.example.test/aamazon/")
         assert verify(payload, payload) == (True, True)
         assert verify(payload, {"components": []}) == (False, False)
-    assert [role for kind, role, _ in batch if kind == "REQUESTED"] == ["Buyer"]
+    assert [role for kind, role, _ in batch if kind == "REQUESTED"] == ["Buyer", "Importer"]
 
 
 def test_webhook_only_accepts_discord_endpoints():

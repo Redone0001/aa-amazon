@@ -13,7 +13,13 @@ from django.utils import timezone
 
 from aamazon import contracts, discord, orders, tasks
 from aamazon.embeds import Notice
-from aamazon.models import DiscordDelivery, MarketSettings, Order, order_reference
+from aamazon.models import (
+    DiscordDelivery,
+    ImporterRegistration,
+    MarketSettings,
+    Order,
+    order_reference,
+)
 
 from .helpers import contract_for, path, token_for
 
@@ -199,6 +205,92 @@ def test_import_participants_and_quotes(guild, buyer, importer, seller):
         assert "Delivery due" in str(delivery(order, user, Notice.ACCEPTED).payload)
     assert not DiscordDelivery.objects.filter(user=seller).exists()
     assert DiscordDelivery.objects.count() == 5
+
+
+def test_new_request_notifies_each_registered_importer_once(
+    guild, client, buyer, importer, seller, offline, django_capture_on_commit_callbacks
+):
+    post, delay = offline
+    for user in (buyer, seller):
+        user.user_permissions.add(importer.user_permissions.get(codename="import_goods"))
+    for user in (buyer, importer, seller):
+        client.force_login(user)
+        client.post(path("importer_registration"), {"action": "register"})
+        page = client.get(path("desk"))
+        assert b"Unregister" in page.content and b"Discord DMs" in page.content
+    data = checkout(buyer)
+    with django_capture_on_commit_callbacks(execute=True):
+        order = orders.place_order(buyer, data)
+        assert orders.place_order(buyer, data) == order
+        delay.assert_not_called()
+    assert delay.call_count == DiscordDelivery.objects.count() == 3
+    post.assert_not_called()
+    confirmation = delivery(order, buyer, Notice.REQUESTED)
+    assert "Your request" in str(confirmation.payload)
+    assert "Review request" not in str(confirmation.payload)
+    for user, uid in [(importer, IMPORTER), (seller, SELLER)]:
+        dm = delivery(order, user, Notice.REQUESTED)
+        embed = dm.payload["embeds"][0]
+        assert embed["title"] == "New import request"
+        assert "Doctrine resupply" in embed["description"] and "Jita" in str(embed)
+        assert "Janice appraisal" in str(embed) and "secret" not in str(dm.payload)
+        assert "Buyer Pilot" not in str(embed) and "Damage Control II" not in str(embed)
+        assert dm.payload["allowed_mentions"] == {"parse": []}
+        assert embed["url"] == "https://auth.example.test" + path("review_request", order.pk)
+        button = dm.payload["components"][0]["components"][0]
+        assert button["label"] == "Review request" and button["url"] == embed["url"]
+        tasks.deliver_discord(dm.pk)
+        tasks.deliver_discord(dm.pk)
+        assert post.call_count == 2
+        assert post.call_args_list[0].kwargs["json"] == {"recipient_id": str(uid)}
+        post.reset_mock()
+    quote = orders.change_order(
+        importer, order.pk, order.revision, "quote", {"price": 25, "delivery_hours": 3}
+    )
+    orders.change_order(buyer, order.pk, quote.revision, "release")
+    assert DiscordDelivery.objects.filter(user=seller).count() == 1
+    assert DiscordDelivery.objects.filter(kind=Notice.REQUESTED.name).count() == 3
+
+
+@pytest.mark.parametrize(
+    "reason",
+    ["unregistered", "rejoined", "permission", "buyer_inactive", "withdrawn", "quoted", "released"],
+)
+def test_skip_outdated_import_alert(guild, importer, buyer, offline, reason):
+    registration = ImporterRegistration.objects.create(user=importer)
+    order = orders.place_order(buyer, checkout(buyer) | {"janice_url": ""})
+    dm = delivery(order, importer, Notice.REQUESTED)
+    assert "Item list" in str(dm.payload) and "Damage Control II" not in str(dm.payload)
+    match reason:
+        case "unregistered" | "rejoined":
+            registration.delete()
+            if reason == "rejoined":
+                ImporterRegistration.objects.create(user=importer)
+        case "permission":
+            importer.user_permissions.remove(importer.user_permissions.get(codename="import_goods"))
+        case "buyer_inactive":
+            buyer.is_active = False
+            buyer.save()
+        case "withdrawn":
+            orders.change_order(buyer, order.pk, order.revision, "withdraw")
+        case "quoted" | "released":
+            quote = orders.change_order(
+                importer, order.pk, order.revision, "quote", {"price": 10, "delivery_hours": 2}
+            )
+            if reason == "released":
+                orders.change_order(buyer, order.pk, quote.revision, "release")
+    tasks.deliver_discord(dm.pk)
+    dm.refresh_from_db()
+    assert dm.state == State.SKIPPED and dm.payload == {}
+    offline[0].assert_not_called()
+
+
+def test_no_backfill_or_alerts_for_listing_sales(guild, importer, buyer, listing):
+    existing = orders.place_order(buyer, checkout(buyer))
+    ImporterRegistration.objects.create(user=importer)
+    assert not DiscordDelivery.objects.filter(event__order=existing, user=importer).exists()
+    orders.place_order(buyer, checkout(buyer), listing)
+    assert not DiscordDelivery.objects.filter(user=importer).exists()
 
 
 @pytest.mark.parametrize("kind", [Notice.QUOTE_DECLINED, Notice.RETRACTED])

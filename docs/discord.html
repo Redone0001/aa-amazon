@@ -45,7 +45,6 @@ code,.date {background:#232428; border-radius:4px; padding:1px 3px; font-size:.9
 .meta {color:#dcdee5; margin-top:14px}
 .action {margin-top:8px; background:#454752; border:1px solid #53555e; font-weight:550; color:white; padding:7px 14px; font-size:14px; border-radius:6px; gap:8px; width:fit-content}
 .action:hover {text-decoration:none; background:#535562}
-.empty {color:#b6b8c5; padding:32px}
 .foot {color:#a6a8b7; font-size:13px}
 .foot a {color:#b3baff}
 @media (max-width:1030px) {article {padding:18px 14px} .avatar {left:14px; width:30px; height:30px; top:14px} .avatar svg {width:19px} .byline {margin:0 0 14px 40px}}
@@ -99,7 +98,7 @@ const messages = document.querySelector('#messages');
 const screens = {
     PLACED:['receipt','delivery'], CONTRACT:['sent','delivery'], COMPLETED:['orders','orders'],
     REOPENED:['receipt','delivery'], CONFIRMATION:['receipt','delivery'], CONFIRMED:['orders','orders'],
-    REQUESTED:['import','desk'], QUOTED:['accept','quote'], ACCEPTED:['orders','delivery'],
+    REQUESTED:['import','quote'], QUOTED:['accept','quote'], ACCEPTED:['orders','delivery'],
     QUOTE_DECLINED:['orders','desk'], RETRACTED:['orders','desk'],
     WITHDRAWN:['orders','orders'], DECLINED:['orders','orders']
 };
@@ -149,12 +148,9 @@ function render(index) {
         const panel = document.querySelector('#message').content.firstElementChild.cloneNode(true);
         const get = selector => panel.querySelector(selector);
         const recipient = i ? (sample.importing ? 'Orin Kale' : 'Rhea Kestrel') : 'Iris Vale';
-        get('h2').append(i ? (sample.importing ? 'Importer' : 'Seller') : 'Buyer',element('span',payload ? recipient : 'Unassigned'));
+        const role = key === 'REQUESTED' ? 'Registered importer' : (sample.importing ? 'Importer' : 'Seller');
+        get('h2').append(i ? role : 'Buyer',element('span',recipient));
         messages.append(panel);
-        if (!payload) {
-            get('article').replaceWith(element('p','No DM goes to the importer pool. Importers can find this request on the import desk.','empty'));
-            return;
-        }
         const embed = payload.embeds[0], sent = new Date(embed.timestamp);
         const button = payload.components[0].components[0];
         get('time').textContent = 'Today at ' + sent.toISOString().slice(11,16);

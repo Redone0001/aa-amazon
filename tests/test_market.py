@@ -7,7 +7,7 @@ from allianceauth.notifications.models import Notification
 from django.test import Client
 
 from aamazon.forms import ListingForm, TermsForm
-from aamazon.models import Listing, MarketSettings, Order, Status
+from aamazon.models import ImporterRegistration, Listing, MarketSettings, Order, Status
 from aamazon.templatetags.aamazon import contract_isk, duration, exact_isk, isk
 
 from .helpers import add_character, path, pilot
@@ -247,6 +247,97 @@ def request_import(client, buyer, items):
             location="Jita",
         ),
     )
+
+
+def test_registration_is_opt_in_and_permission_gated(client, buyer, seller, importer):
+    url = path("importer_registration")
+    for user in [buyer, seller, pilot("No access", 993, "import_goods")]:
+        client.force_login(user)
+        assert client.post(url, {"action": "register"}).status_code == 403
+    client.force_login(importer)
+    assert b"Register as importer" in client.get(path("desk")).content
+    assert client.get(url).status_code == 405
+    assert client.post(url, {"action": "other"}).status_code == 403
+    protected = Client(enforce_csrf_checks=True)
+    protected.force_login(importer)
+    assert protected.post(url, {"action": "register"}).status_code == 403
+    with patch("allianceauth.impersonate.decorators.is_impersonating", return_value=True):
+        assert client.post(url, {"action": "register"}).url != path("desk")
+    assert not ImporterRegistration.objects.exists()
+    before = importer.get_all_permissions()
+    for _ in range(2):
+        assert client.post(url, {"action": "register", "user": seller.pk}).url == path("desk")
+    assert ImporterRegistration.objects.get().user == importer
+    page = client.get(path("desk"))
+    assert b"Unregister" in page.content and b"Discord DMs" not in page.content
+    for _ in range(2):
+        assert client.post(url, {"action": "unregister"}).url == path("desk")
+    assert not ImporterRegistration.objects.exists()
+    assert client.get(path("desk")).wsgi_request.user.get_all_permissions() == before
+
+
+def test_import_alerts_without_discord(
+    client, buyer, seller, importer, django_capture_on_commit_callbacks
+):
+    # Importer access may come through an AA group as well as a direct permission.
+    from django.contrib.auth.models import Group
+
+    second = pilot("Other importer", 991, "basic_access", "sell")
+    group = Group.objects.create(name="Importers")
+    group.permissions.add(importer.user_permissions.get(codename="import_goods"))
+    second.groups.add(group)
+    for user in (importer, second):
+        client.force_login(user)
+        assert client.post(path("importer_registration"), {"action": "register"}).status_code == 302
+    client.force_login(buyer)
+    ticket = client.get(path("import")).context["form"].initial["ticket"]
+    data = dict(
+        items="Tritanium 350",
+        title="Cargo",
+        location="Amarr",
+        note="Private note",
+        ticket=ticket,
+        recipient=buyer.profile.main_character.character_id,
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        assert client.post(path("import"), data).status_code == 302
+        assert client.post(path("import"), data).status_code == 302
+        assert not Notification.objects.exists()
+    request = Order.objects.get()
+    url = path("review_request", request.pk)
+    assert Notification.objects.count() == 2
+    for user in (importer, second):
+        alert = Notification.objects.get(user=user)
+        assert "New import request" in alert.title and request.reference in alert.title
+        assert url in alert.message and "Tritanium" not in alert.message
+        assert "Private note" not in alert.message
+    client.force_login(seller)
+    assert client.get(url).status_code == 403
+    client.force_login(second)
+    assert client.get(url).url == path("order", request.pk)
+    client.post(path("importer_registration"), {"action": "unregister"})
+    assert transition(client, request, "quote", **TERMS).status_code == 302
+    client.force_login(importer)
+    assert client.get(path("order", request.pk)).status_code == 404
+    assert client.get(url).url == path("desk")
+    with django_capture_on_commit_callbacks(execute=True):
+        request_import(client, buyer, "Tritanium 700")
+    assert Notification.objects.filter(user=importer).count() == 2
+    assert Notification.objects.filter(user=second).count() == 1
+
+
+def test_no_import_alert_for_own_request_or_lost_access(
+    client, importer, seller, django_capture_on_commit_callbacks
+):
+    inactive = pilot("Inactive", 992, "basic_access", "import_goods")
+    inactive.is_active = False
+    inactive.save()
+    for user in (importer, seller, inactive, pilot("Lost access", 997, "import_goods")):
+        ImporterRegistration.objects.create(user=user)
+    with django_capture_on_commit_callbacks(execute=True):
+        request_import(client, importer, "Tritanium 300")
+    assert Order.objects.get().buyer == importer
+    assert not Notification.objects.exists()
 
 
 @pytest.mark.parametrize(

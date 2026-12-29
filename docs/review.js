@@ -9,7 +9,8 @@ const screens = [
     ["sent", "Contract sent", "An outstanding contract is visible to the buyer before the exchange completes."],
     ["receipt", "Direct trade", "The buyer can confirm receipt. The order also shows when withdrawal becomes available."],
     ["import", "Request import", "Share a Janice appraisal link or paste names and quantities for an importer."],
-    ["desk", "Import desk", "Importers see requests that still need a quote."],
+    ["desk", "Import desk", "Importers can register for alerts when a buyer submits a new request."],
+    ["desk-registered", "Import alerts", "Unregister to stop alerts. You can still browse requests and send quotes."],
     ["quote", "Send quote", "The importer quotes the total price, including fees, and a delivery estimate."],
     ["accept", "Review quote", "The buyer can accept, decline to seek another quote or withdraw the request."]
 ];

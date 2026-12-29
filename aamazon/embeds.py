@@ -33,7 +33,7 @@ class Notice(Enum):
         "Import requested",
         PURPLE,
         "Your request is on the import desk. You can withdraw it until you accept a quote.",
-        None,
+        "Quote a total including fees and an estimated delivery time. Wait for the buyer to accept before importing.",
     )
     QUOTED = (
         "Import quote ready",
@@ -139,6 +139,7 @@ def absolute_url(path):
 
 def message_payload(event, kind, *, buyer):
     order = event.order
+    invitation = not buyer and kind is Notice.REQUESTED
     released = not buyer and kind in (Notice.QUOTE_DECLINED, Notice.RETRACTED)
     sending = not buyer and kind in (Notice.PLACED, Notice.ACCEPTED, Notice.REOPENED)
     item = plain(order.title)
@@ -160,9 +161,11 @@ def message_payload(event, kind, *, buyer):
     if not released:
         if buyer and order.seller_name:
             field("Importer" if order.is_import else "Seller", plain(order.seller_name))
-        if not sending:
+        if invitation:
+            field("Request", "Janice appraisal" if order.janice_url else "Item list")
+        elif not sending:
             field("Recipient" if buyer else "Deliver to", plain(order.recipient_name))
-        field("Location", plain(order.location), sending)
+        field("Destination" if invitation else "Location", plain(order.location), sending)
 
     if kind is Notice.QUOTED:
         field("Delivery after acceptance", duration(order.delivery_hours))
@@ -180,8 +183,8 @@ def message_payload(event, kind, *, buyer):
 
     side = "Purchase" if buyer else ("Import" if order.is_import else "Sale")
     embed = {
-        "author": {"name": f"AAmazon  ·  {side}"},
-        "title": kind.title,
+        "author": {"name": "AAmazon  ·  Import desk" if invitation else f"AAmazon  ·  {side}"},
+        "title": "New import request" if invitation else kind.title,
         "description": f"**{item}**\n{kind.buyer if buyer else kind.seller}",
         "color": kind.color,
         "fields": fields,
@@ -191,6 +194,8 @@ def message_payload(event, kind, *, buyer):
     payload = {"embeds": [embed], "allowed_mentions": {"parse": []}}
     if released:
         path, label = reverse("aamazon:desk"), "Open import desk"
+    elif invitation:
+        path, label = reverse("aamazon:review_request", args=[order.pk]), "Review request"
     else:
         path, label = reverse("aamazon:order", args=[order.pk]), "View order"
         if buyer and kind == Notice.QUOTED:

@@ -6,16 +6,16 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Use the theme switch in either gallery to compare the same screen in Darkly and Flatly. Version 0.2.2 adds copy buttons for character names, totals and contract details. Upgrading from 0.2.1 only requires the package update, static file collection and process reload.
+Use the theme switch in either gallery to compare the same screen in Darkly and Flatly. Version 0.3.0 adds [importer registration](#import-alerts). Apply migration `0003_importer_registration` before reloading AA. It creates an empty registration table. Existing permissions, orders and Discord settings stay in place.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.2.2-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.3.0-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.2.2) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.3.0) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.2.2/aa_amazon-0.2.2-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.3.0/aa_amazon-0.3.0-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -50,9 +50,19 @@ AA adds the **AAmazon** menu item and mounts the app at `/aamazon/`. Give users 
 | --- | --- |
 | `aamazon.basic_access` | Browse, purchase, request imports and view personal orders |
 | `aamazon.sell` | In addition to basic access, publish, edit and pause offers |
-| `aamazon.import_goods` | In addition to basic access, view the import desk and quote requests |
+| `aamazon.import_goods` | In addition to basic access, view the import desk, quote requests and opt in to alerts |
 
 Both seller roles can connect contract sources. Only grant the importer role to people who may see open requests, including their item lists, appraisal links, delivery locations and notes.
+
+### Import alerts
+
+With **AAmazon → Import desk → Register as importer**, users with both `aamazon.basic_access` and `aamazon.import_goods` can turn on alerts for their AA account. A seller with just `aamazon.sell` and basic access needs the importer permission first. Registration is optional and leaves AA permissions unchanged. Select **Unregister** on the same page to stop new alerts. You can still quote requests and receive updates on your own orders.
+
+- Each new request from another buyer triggers an AA notification and, when configured, a Discord DM to each eligible registered importer. Existing requests and requests returned to the desk after a quote receive no new alerts.
+- **Review request** opens the quote page. If the request has been withdrawn or someone else has already quoted, the link takes you back to the desk.
+- The importer DM shows the title, destination, input type and reference. The receiving character, item list, appraisal URL and notes stay in AA. The worker skips stale invitations if the request has changed, eligibility is lost or the importer unregisters.
+
+[Registration](docs/screenshots/darkly/desk.png) · [Registered importer](docs/screenshots/darkly/desk-registered.png) · [Buyer and importer DMs](docs/discord-import.png)
 
 ## Discord Multiverse DMs
 
@@ -78,7 +88,7 @@ Both participants receive their own copy, including the person who took the acti
 | Event | DM recipients and destination |
 | --- | --- |
 | Listing ordered, declined or withdrawn | Buyer and seller, with a link to the order |
-| Import requested | Buyer only, with a link to the request. Importers find work on the import desk. |
+| Import requested | Buyer confirmation and a separate **Review request** invitation for each registered importer except the buyer. |
 | Quote submitted or accepted | Buyer and importer. The buyer can open **Review quote** from the offer. |
 | Quote declined or retracted | Buyer gets the request link. The former importer gets the import desk link. |
 | Import withdrawn | Buyer and any assigned importer |
@@ -153,8 +163,8 @@ python -m pytest -q tests/discord_preview.py
 
 ### Optional webhook preview
 
-From the checkout, run `python -m tests.webhook_preview` for a dry run. Add `--send` to post 25 fictional messages to an authorized Discord test channel. The script asks for the webhook in a hidden terminal prompt. It suppresses mentions and push notifications, uses demo links under `auth.example.test` and verifies each returned message ID, embed and button via [Discord's webhook API](https://docs.discord.com/developers/resources/webhook#execute-webhook). If interrupted, check the last numbered message in the channel before using `--start N` to resume. This exercises the channel rendering separately from Multiverse account selection and DM permissions.
+From the checkout, run `python -m tests.webhook_preview` for a dry run. Add `--send` to post 26 fictional messages to an authorized Discord test channel. The script asks for the webhook in a hidden terminal prompt. It suppresses mentions and push notifications, uses demo links under `auth.example.test` and verifies each returned message ID, embed and button via [Discord's webhook API](https://docs.discord.com/developers/resources/webhook#execute-webhook). If interrupted, check the last numbered message in the channel before using `--start N` to resume. This exercises the channel rendering separately from Multiverse account selection and DM permissions.
 
 ### Browser previews
 
-To regenerate the screenshots, run `python -m playwright install chromium` and `python -m pytest -q tests/review.py`. Set `CHROMIUM_PATH` to an existing Chromium executable if preferred. The browser test starts a temporary local site, uses fictional pilots, exercises the workflows at 390, 1024 and 1440 pixels, and writes desktop and phone images under `docs/screenshots/`. AA's theme loads its usual CDN assets. Open `docs/darkly.html` or `docs/review.html` locally. Add `-k darkly` or `-k flatly` to the browser test command to regenerate just one theme.
+To regenerate the screenshots, run `python -m playwright install chromium` and `python -m pytest -q tests/review.py`. Set `CHROMIUM_PATH` to an existing Chromium executable if preferred. The browser test starts a temporary local site, uses fictional pilots, exercises the workflows at 390, 1024 and 1440 pixels, and writes desktop and phone images under `docs/screenshots/`. AA's theme loads its usual CDN assets. Open `docs/darkly.html` or `docs/review.html` locally. Add `--ds=tests.settings_discord` to preview the Discord-enabled import desk with mocked delivery. Add `-k darkly` or `-k flatly` to the browser test command to regenerate just one theme.
