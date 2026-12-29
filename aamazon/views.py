@@ -9,11 +9,12 @@ from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404, redirect, render
-from django.views.decorators.http import require_POST
+from django.utils.crypto import salted_hmac
+from django.views.decorators.http import require_http_methods, require_POST
 from esi.decorators import token_required
 from kombu.exceptions import OperationalError
 
-from . import contracts, orders, sales
+from . import contracts, discord, orders, preferences, sales
 from .forms import ImportForm, ListingForm, PurchaseForm, TermsForm
 from .models import (
     Category,
@@ -21,6 +22,7 @@ from .models import (
     ImporterRegistration,
     Listing,
     MarketSettings,
+    NotificationPreference,
     Order,
     Status,
     StockWatch,
@@ -52,6 +54,70 @@ def page(request, template, title, section, **context):
 
 def paginate(request, objects):
     return Paginator(objects, 20).get_page(request.GET.get("page"))
+
+
+def discord_server():
+    if apps.is_installed("aadiscordmultiverse"):
+        return MarketSettings.get_solo().discord_guild_id
+
+
+@access
+@not_while_impersonating
+@require_http_methods(["GET", "POST"])
+def notifications(request):
+    user = request.user
+    settings = NotificationPreference.objects.filter(user=user).first()
+    choices = settings.overrides if settings else {}
+    revision = settings.revision if settings else 0
+    guild_id = discord_server()
+    seller = orders.can_fulfill(user) or Order.objects.filter(seller=user).exists()
+    importer = user.has_perm("aamazon.import_goods")
+    groups = list(
+        preferences.controls(
+            preferences.sections(seller=seller, importer=importer),
+            choices,
+            discord_available=bool(guild_id),
+        )
+    )
+    # Detect a page left open across an account, access or server change.
+    scope = salted_hmac(
+        "aamazon.preferences", f"{user.pk}-{revision}-{seller}-{importer}-{guild_id}"
+    ).hexdigest()
+    if request.method == "POST":
+        if request.POST.get("scope") != scope:
+            messages.error(request, "Settings changed. Review your current choices and try again.")
+            return redirect("aamazon:notifications")
+        fields = {
+            column["key"]
+            for group in groups
+            for row in group["rows"]
+            for column in row["columns"]
+            if not column["disabled"]
+        }
+        selected = set(request.POST.getlist("enabled"))
+        if request.POST.get("action") != "save" or not selected.issubset(fields):
+            raise PermissionDenied
+        try:
+            preferences.save(user, revision, fields, selected)
+        except ValidationError as exc:
+            messages.error(request, exc.message)
+        else:
+            messages.success(request, "Notification preferences saved.")
+        return redirect("aamazon:notifications")
+    return page(
+        request,
+        "notifications",
+        "Notifications",
+        "notifications",
+        groups=groups,
+        scope=scope,
+        discord_enabled=bool(guild_id),
+        discord_linked=bool(guild_id and discord.linked_uid(user, guild_id)),
+        registered=importer and ImporterRegistration.objects.filter(user=user).exists(),
+        watches=StockWatch.objects.filter(user=user)
+        .select_related("listing")
+        .order_by("listing__title", "pk"),
+    )
 
 
 def unquoted(user):
@@ -206,9 +272,11 @@ def watch_stock(request, pk):
             messages.info(request, "This listing is already back in stock.")
             return redirect("aamazon:checkout", item.pk)
         StockWatch.objects.get_or_create(listing=item, user=request.user)
-        messages.success(request, "You’ll be notified once when this listing is back in stock.")
+        messages.success(request, "Stock alert saved. Choose where to receive it in Notifications.")
     else:
         raise PermissionDenied
+    if request.POST.get("source") == "notifications":
+        return redirect("aamazon:notifications")
     if request.POST.get("source") == "checkout" and item.active:
         return redirect("aamazon:checkout", item.pk)
     return redirect("aamazon:market")
@@ -322,9 +390,7 @@ def order_list(request, desk=False):
         items=paginate(request, items),
         desk=desk,
         registered=desk and ImporterRegistration.objects.filter(user=user).exists(),
-        discord_enabled=desk
-        and apps.is_installed("aadiscordmultiverse")
-        and bool(MarketSettings.get_solo().discord_guild_id),
+        discord_enabled=desk and bool(discord_server()),
         role=role,
         status=status,
         q=query,

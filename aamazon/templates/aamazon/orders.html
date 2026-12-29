@@ -7,10 +7,11 @@
         <div>
             <h2 class="h6 fw-bold mb-1">
                 <i class="fa-solid fa-bell{% if not registered %}-slash{% endif %} me-2" aria-hidden="true"></i>New import alerts
-                {% if registered %}<span class="order-state state-completed ms-1">On</span>{% else %}<span class="order-state ms-1">Off</span>{% endif %}
+                {% if registered %}<span class="order-state state-completed ms-1">Registered</span>{% else %}<span class="order-state ms-1">Off</span>{% endif %}
             </h2>
             <p class="small text-body-secondary mb-0">
-                {% if registered %}You’ll get{% else %}Register to get{% endif %} an AA notification when another pilot requests an import.
+                {% if registered %}You’re registered for{% else %}Register for{% endif %} new requests from other pilots.
+                <a href="{% url 'aamazon:notifications' %}#alerts">Notification preferences</a>
                 {% if discord_enabled %}<br>Discord DMs require a linked account.{% endif %}
             </p>
         </div>

@@ -4,6 +4,7 @@ const screens = [
     ["listings", "My listings", "Pause an offer or update its terms for future orders."],
     ["checkout", "Place order", "Choose a receiving character and order up to five available ships."],
     ["sold-out", "Stock alerts", "Join or cancel a one-time alert when a listing sells out."],
+    ["notifications", "Notifications", "Choose which purchases, sales and alerts reach your AA inbox or Discord DMs."],
     ["orders", "My orders", "Track purchases and sales, including quotes and contracts waiting for acceptance."],
     ["summary", "Sales summary", "Sellers can compare units and orders in the pipeline with completed sales."],
     ["sources", "Contract sync", "Authorize character or corporation contracts and check the status of each source."],

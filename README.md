@@ -6,16 +6,16 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Use the theme switch in either gallery to compare the same screen in Darkly and Flatly. Version 0.4.0 adds a private [sales summary](#sales-summary), stock limits and [back-in-stock alerts](#stock-and-alerts). Apply migration `0004_stock_and_alerts`, collect static files and reload AA, workers and Beat. Existing listings start with unlimited stock. No new permissions or schedules are needed.
+Version 0.5.0 adds [personal notification preferences](#notification-preferences). Apply migration `0005_notification_preferences`, collect static files and reload AA, workers and Beat. Existing notification defaults, access and schedules stay the same.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.4.0-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.5.0-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.4.0) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.5.0) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.4.0/aa_amazon-0.4.0-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.5.0/aa_amazon-0.5.0-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -48,17 +48,27 @@ AA adds the **AAmazon** menu item and mounts the app at `/aamazon/`. Give users 
 
 | Permission | Access |
 | --- | --- |
-| `aamazon.basic_access` | Browse, purchase, request imports and view personal orders |
+| `aamazon.basic_access` | Browse, purchase, request imports and view personal orders and manage personal notifications |
 | `aamazon.sell` | In addition to basic access, publish, edit and pause offers, set stock and see your sales summary |
 | `aamazon.import_goods` | In addition to basic access, view the import desk, quote requests and opt in to alerts |
 
 Both seller roles can connect contract sources. Only grant the importer role to people who may see open requests, including their item lists, appraisal links, delivery locations and notes.
 
+### Notification preferences
+
+Open **AAmazon → Notifications** to choose which updates go to your AA inbox and Discord DMs. Purchases and sales have separate switches. For example, turn off Discord for **I place an order** and leave it on for **Buyer places an order** to keep new sales DMs. Use the checkbox in a column heading to change a whole section. Select **Save changes** to apply your choices, including after **Restore defaults**.
+
+- By default, AA alerts the other party when you take an action. Both parties get automatic contract updates. Discord sends both parties a copy when configured and linked. The page shows your link status. If Discord is off for the site, only AA settings can be edited.
+- **Alerts** controls delivery for watched listings and registered importers. Importers still register on the import desk. Choose **Notify me** on individual sold-out listings and manage them under **Watched listings**. A watch ends at the next restock even if both channels are muted.
+- Settings apply to your account on this site. Muting a Discord event skips pending retries. Re-enabling it won't replay old messages. An in-flight message may still arrive. Your choices leave the other participant's settings and order history intact.
+
+[Darkly desktop](docs/screenshots/darkly/notifications.png) · [Darkly phone](docs/screenshots/darkly/notifications-mobile.png) · [Flatly desktop](docs/screenshots/notifications.png) · [Flatly phone](docs/screenshots/notifications-mobile.png)
+
 ### Import alerts
 
 With **AAmazon → Import desk → Register as importer**, users with both `aamazon.basic_access` and `aamazon.import_goods` can turn on alerts for their AA account. A seller with just `aamazon.sell` and basic access needs the importer permission first. Registration is optional and leaves AA permissions unchanged. Select **Unregister** on the same page to stop new alerts. You can still quote requests and receive updates on your own orders.
 
-- Each new request from another buyer triggers an AA notification and, when configured, a Discord DM to each eligible registered importer. Existing requests and requests returned to the desk after a quote receive no new alerts.
+- By default, each new request from another buyer triggers an AA notification and, when configured, a Discord DM to each eligible registered importer. Existing requests and requests returned to the desk after a quote receive no new alerts.
 - **Review request** opens the quote page. If the request has been withdrawn or someone else has already quoted, the link takes you back to the desk.
 - The importer DM shows the title, destination, input type and reference. The receiving character, item list, appraisal URL and notes stay in AA. The worker skips stale invitations if the request has changed, eligibility is lost or the importer unregisters.
 
@@ -66,7 +76,7 @@ With **AAmazon → Import desk → Register as importer**, users with both `aama
 
 ## Discord Multiverse DMs
 
-Discord is optional and off by default. Existing AA notifications continue to alert the other party. [Compare the buyer and seller messages](docs/discord.html) or [view a sample](docs/discord-preview.png). The preview uses fictional orders and opens local Flatly examples.
+Discord is optional and off by default. Users can configure each channel in [Notifications](#notification-preferences). [Compare the buyer and seller messages](docs/discord.html) or [view a sample](docs/discord-preview.png). The preview uses fictional orders and opens local Flatly examples.
 
 1. Use the site's existing Discord Multiverse installation (`aadiscordmultiverse`) and bot. The optional `python -m pip install '.[discord]'` installs the integration dependencies from this checkout. Configure Multiverse in AA first if the site does not already use it. AAmazon reuses its `DISCORD_BOT_TOKEN`. Set AA's `SITE_URL` to the public HTTPS address so message titles and buttons open the correct site.
 2. Add the following recovery task to the site's `settings/local.py`. The web process or ESI worker queues the first attempt as soon as the order transaction commits. Beat picks up retries, interrupted workers and missed queue submissions.
@@ -83,7 +93,7 @@ Discord is optional and off by default. Existing AA notifications continue to al
 3. Run the normal migration and reload steps above, including the Celery workers and Beat. Upgrading from 0.1.0 adds migration `0002`. Earlier events stay in AA and do not generate retroactive DMs.
 4. In **Admin → AAmazon → Marketplace settings → Discord Multiverse server**, select the managed server whose accounts should receive DMs. The field only appears when Multiverse is installed. Select **Off** to stop sending.
 
-Both participants receive their own copy, including the person who took the action. Each embed gives the next step for that role. Totals include exact ISK, deadlines use Discord timestamps and order references are easy to copy. The links open AA pages where the usual sign-in, permissions and confirmation steps apply.
+By default, both participants receive their own copy, including the person who took the action. Each embed gives the next step for that role. Totals include exact ISK, deadlines use Discord timestamps and order references are easy to copy. The links open AA pages where the usual sign-in, permissions and confirmation steps apply.
 
 | Event | DM recipients and destination |
 | --- | --- |
@@ -104,7 +114,7 @@ The [seller’s order page](docs/screenshots/darkly/delivery.png) includes the s
 
 ### Delivery and troubleshooting
 
-- Check **Admin → AAmazon → Discord deliveries** for the order reference, recipient, event, result and retry time. **Sent** means Discord accepted the message. **Skipped** indicates that access or account checks failed. **Failed** indicates a permanent error or exhausted retries. A blocked DM can fail independently of the other participant's message.
+- Check **Admin → AAmazon → Discord deliveries** for the order reference, recipient, event, result and retry time. **Sent** means Discord accepted the message. **Skipped** includes muted notifications, stale alerts and failed access or account checks. **Failed** indicates a permanent error or exhausted retries. A blocked DM can fail independently of the other participant's message.
 - A user needs active AA access to AAmazon and the selected Multiverse server, with one unambiguous activated Discord account there. Workers recheck access and skip newly linked accounts for earlier events. They never fall back to another guild, a public channel or a username lookup.
 - Messages include the item title, receiving character and location when applicable. Notes, fitted ship details, pasted lists and Janice URLs remain on the AA page. The queue receives only a delivery ID. AAmazon clears the pending message body after a final result.
 - Workers preserve event order per participant and order. They retry connection failures, server errors and [Discord rate limits](https://docs.discord.com/developers/topics/rate-limits) up to five total attempts, respecting retry delays. A unique event and user pair, a worker lease and a stable [message nonce](https://docs.discord.com/developers/resources/message#create-message) reduce duplicate sends. Discord can still deliver a duplicate if an acknowledgement is lost and the retry falls outside its deduplication window.
@@ -112,7 +122,7 @@ The [seller’s order page](docs/screenshots/darkly/delivery.png) includes the s
 ## Trading
 
 1. **List an offer.** Set a unit price in ISK, millions or billions. A live preview shows the exact amount. Enter a delivery estimate in hours or days and specify where to meet. The description accepts pasted fittings. A listing remains available until paused.
-2. **Place an order.** Select an AA-owned receiving character and a quantity. AAmazon locks in the listing details, price and deadlines at checkout. An order belongs to the two AA users even if they later change their mains. The order history records each transition. AA notifications alert the other party.
+2. **Place an order.** Select an AA-owned receiving character and a quantity. AAmazon locks in the listing details, price and deadlines at checkout. An order belongs to the two AA users even if they later change their mains. The order history records each transition. AA alerts the other party by default.
 3. **Deliver.** Use the contract instructions below, or complete a service or direct trade in game. For a direct trade the seller can request confirmation. The buyer selects **Confirm receipt** after receiving everything. A seller request alone cannot complete the order or extend the deadline.
 4. **Withdraw if overdue.** Under **Admin → AAmazon → Marketplace settings**, set the extra hours after estimated delivery. The default is 48. A six-hour listing placed on Monday at 10:00 UTC becomes eligible on Wednesday at 16:00 UTC. Setting the extra hours to zero makes it eligible at the estimate. The setting affects future purchases and newly accepted quotes. An outstanding, unexpired contract keeps withdrawal locked. The seller can decline an unfulfilled order.
 
@@ -124,7 +134,7 @@ Sellers set **Available stock** when creating or editing a listing. Enter the nu
 
 Buyers can type a quantity or use **−** and **+**. The exact total updates as they change the quantity. At checkout the server locks the listing and checks the remaining stock. It reserves all requested units together when placing the order. Repeating the same checkout only creates one order. A withdrawal or seller decline restores the reserved units. Contract issuance, reopening and completion leave the stock count unchanged. Orders placed with unlimited stock have no reserved units to return.
 
-Sold-out listings stay visible. Select **Notify me** for an AA alert and, if configured, a Discord DM. Use **Cancel alert** to opt out. Alerts go out once when the seller restocks, changes to unlimited stock or a cancellation frees units. A paused listing waits until it is published again. An alert does not reserve anything.
+Sold-out listings stay visible. Select **Notify me** to receive an alert on your chosen channels. Use **Cancel alert** to opt out. Alerts go out once when the seller restocks, changes to unlimited stock or a cancellation frees units. A paused listing waits until it is published again. An alert does not reserve anything.
 
 [Buy five ships](docs/screenshots/darkly/checkout.png) · [Stock alert](docs/screenshots/darkly/sold-out.png) · [Discord stock alert](docs/discord-stock.png)
 
@@ -187,4 +197,4 @@ From the checkout, run `python -m tests.webhook_preview` for a dry run. Add `--s
 
 ### Browser previews
 
-To regenerate the screenshots, run `python -m playwright install chromium` and `python -m pytest -q tests/review.py`. Set `CHROMIUM_PATH` to an existing Chromium executable if preferred. The browser test starts a temporary local site, uses fictional pilots, exercises the workflows at 390, 1024 and 1440 pixels, and writes desktop and phone images under `docs/screenshots/`. AA's theme loads its usual CDN assets. Open `docs/darkly.html` or `docs/review.html` locally. Add `--ds=tests.settings_discord` to preview the Discord-enabled import desk with mocked delivery. Add `-k darkly` or `-k flatly` to the browser test command to regenerate just one theme.
+To regenerate the screenshots, run `python -m playwright install chromium` and `python -m pytest -q tests/review.py`. Set `CHROMIUM_PATH` to an existing Chromium executable if preferred. The browser test starts a temporary local site, uses fictional pilots, exercises the workflows at 390, 1024 and 1440 pixels, and writes desktop and phone images under `docs/screenshots/`. AA's theme loads its usual CDN assets. Open `docs/darkly.html` or `docs/review.html` locally. Add `--ds=tests.settings_discord` to preview the Discord-enabled import desk and notification preferences with mocked delivery. Add `-k darkly` or `-k flatly` to the browser test command to regenerate just one theme.

@@ -150,8 +150,15 @@ def test_market_theme(live_server, settings, theme, width, height):
     logo = [finders.find(f"allianceauth/icons/favicon-{px}x{px}.png") for px in (96, 32)]
     screenshots.mkdir(exist_ok=True, parents=True)
     if apps.is_installed("aadiscordmultiverse"):
+        from aadiscordmultiverse.models import DiscordManagedServer
+
+        from .multiverse_integration import BUYER, GUILD, link
+
+        server = DiscordManagedServer(guild_id=GUILD, server_name="Demo")
+        DiscordManagedServer.objects.bulk_create([server])
+        link(server, main, BUYER)
         config = MarketSettings.get_solo()
-        config.discord_guild_id = 100000000000000001
+        config.discord_guild_id = GUILD
         config.save()
     with patch("aamazon.tasks.deliver_discord.delay"), sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
@@ -208,7 +215,7 @@ def test_market_theme(live_server, settings, theme, width, height):
                             .map(c => c <= .04045 ? c/12.92 : ((c+.055)/1.055)**2.4);
                         return r*.2126 + g*.7152 + b*.0722;
                     }
-                    const targets = '.market-results th, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary';
+                    const targets = '.market-results th, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary, .notice-panel a';
                     return [...document.querySelectorAll(targets)].filter(el => {
                         let parent = el;
                         while (parent && getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)') {
@@ -226,7 +233,7 @@ def test_market_theme(live_server, settings, theme, width, height):
                 cell = page.locator(".market-results tbody td:first-child").first
                 assert cell.evaluate("el => el.clientWidth > el.parentElement.clientWidth * 0.8")
             assert not page.evaluate(
-                """() => [...document.querySelectorAll('body,main,.nav-padding,.aamazon,.market-results,.market-panel')].filter(e => e.clientWidth > 0 && e.scrollWidth > e.clientWidth+1).map(e => e.className)"""
+                """() => [...document.querySelectorAll('body,main,.nav-padding,.aamazon,.market-results,.market-panel,.notice-panel')].filter(e => e.clientWidth > 0 && e.scrollWidth > e.clientWidth+1).map(e => e.className)"""
             ), name
             if width != 1024:
                 # AA scrolls the content column independently. Capture all fields in long forms.
@@ -249,6 +256,33 @@ def test_market_theme(live_server, settings, theme, width, height):
         page.get_by_text("Stock alert on").wait_for()
         assert not page.get_by_role("button", name="Place order").count()
         capture("sold-out")
+        sold_out_url = page.url
+        visit("notifications")
+        page.locator("#stock-alerts summary").click()
+        capture("notifications")
+        placement = page.locator('input[value="aa_buyer_PLACED"]')
+        purchases = page.locator('#purchases [data-all="aa"]')
+        sales_dm = page.locator('#sales [data-all="discord"]')
+        assert not placement.is_checked()
+        assert purchases.evaluate("el => el.indeterminate")
+        placement.check()
+        assert page.locator("[data-notice-status]").inner_text() == "Unsaved changes"
+        purchases.check()
+        if apps.is_installed("aadiscordmultiverse"):
+            assert sales_dm.is_checked()
+            sales_dm.uncheck()
+        page.locator("[data-notification-form] button[type=submit]").click()
+        page.get_by_text("Notification preferences saved.", exact=False).wait_for()
+        assert placement.is_checked() and purchases.is_checked()
+        assert page.locator('#sales [data-channel="discord"]:checked').count() == 0
+        page.get_by_role("button", name="Restore defaults").click()
+        assert not placement.is_checked() and purchases.evaluate("el => el.indeterminate")
+        page.locator("[data-notification-form] button[type=submit]").click()
+        page.get_by_text("Notification preferences saved.", exact=False).wait_for()
+        assert not placement.is_checked()
+        if apps.is_installed("aadiscordmultiverse"):
+            assert sales_dm.is_checked()
+        page.goto(sold_out_url)
         page.get_by_role("button", name="Cancel stock alert", exact=False).click()
         page.get_by_role("button", name="Notify me when", exact=False).wait_for()
         visit("new")

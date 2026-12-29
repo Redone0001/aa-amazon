@@ -31,7 +31,7 @@
         <section class="market-panel">
             {% if item.sold_out %}
             <h3 class="h5 fw-bold mb-3">{% if item.watching %}Stock alert on{% else %}Out of stock{% endif %}</h3>
-            <p>{% if item.watching %}We’ll let you know once when this listing is available again.{% else %}Get a one-time alert when units become available. An alert doesn’t reserve stock.{% endif %}</p>
+            <p>One-time stock alerts use your <a href="{% url 'aamazon:notifications' %}#alerts">notification preferences</a>. An alert doesn’t reserve stock.</p>
             <input type="hidden" name="source" value="checkout">
             {% include "aamazon/stock_alert.html" with checkout=True %}
             {% else %}

@@ -136,7 +136,7 @@ def apply_contract(source, pk, contract):
     order.contract_expiry = contract.date_expired if order.contract_id else None
     order.revision += 1
     order.save()
-    record(order, "EVE ESI", message, order.buyer, order.seller, kind=kind)
+    record(order, "EVE ESI", message, kind=kind)
     return True
 
 

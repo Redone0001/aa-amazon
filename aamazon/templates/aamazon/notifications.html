@@ -1,0 +1,85 @@
+{% extends "aamazon/base.html" %}
+{% block market_content %}
+<div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
+    <h2 class="h4 fw-bold m-0">Notification preferences</h2>
+    {% if discord_linked %}
+        <span class="order-state state-completed"><i class="fa-solid fa-circle-check me-1" aria-hidden="true"></i>Discord linked</span>
+    {% elif discord_enabled %}
+        <span class="small">Discord DMs require a linked account. <a href="{% url 'services:services' %}">Check services</a></span>
+    {% else %}
+        <span class="small text-body-secondary">Discord DMs are off for this site.</span>
+    {% endif %}
+</div>
+<p class="text-body-secondary small">Choose which updates reach your AA inbox{% if discord_enabled %} or Discord DMs{% endif %}. Use a column heading to change the whole section.</p>
+<form method="post" data-notification-form>
+    {% csrf_token %}
+    <input type="hidden" name="scope" value="{{ scope }}">
+    <input type="hidden" name="action" value="save">
+    <div class="notice-grid">
+        {% for group in groups %}
+        <section class="notice-panel" id="{{ group.title|lower }}" aria-labelledby="{{ group.title|lower }}-heading">
+            <div class="notice-row notice-header">
+                <h3 class="h6 fw-bold m-0" id="{{ group.title|lower }}-heading">
+                    <i class="fa-solid {{ group.icon }} me-1" aria-hidden="true"></i>{{ group.title }}
+                </h3>
+                <label title="Toggle all AA notifications for {{ group.title|lower }}">
+                    <input type="checkbox" class="form-check-input m-0" data-all="aa" hidden aria-label="All AA notifications for {{ group.title|lower }}"> AA
+                </label>
+                {% if discord_enabled %}
+                    <label title="Toggle all Discord DMs for {{ group.title|lower }}">
+                        <input type="checkbox" class="form-check-input m-0" data-all="discord" hidden aria-label="All Discord DMs for {{ group.title|lower }}"> Discord
+                    </label>
+                {% else %}
+                    <span class="text-body-secondary text-center">Discord</span>
+                {% endif %}
+            </div>
+            {% for row in group.rows %}
+                <div class="notice-row">
+                    <div>
+                        {{ row.label }}
+                        {% if row.topic == "buyer_RESTOCK" %}
+                            <div class="small text-body-secondary">Each watch ends at the next restock, even if muted.</div>
+                        {% elif row.topic == "seller_REQUESTED" %}
+                            <div class="small text-body-secondary">{% if registered %}Registered on the{% else %}Register on the{% endif %} <a href="{% url 'aamazon:desk' %}">Import desk</a>.</div>
+                        {% endif %}
+                    </div>
+                    {% for column in row.columns %}
+                        {% if column.disabled %}
+                            <span class="text-body-secondary text-center" aria-label="Discord disabled">—</span>
+                        {% else %}
+                            <label class="form-switch">
+                                <input class="form-check-input" role="switch" type="checkbox" name="enabled" value="{{ column.key }}"
+                                       data-channel="{{ column.channel }}" data-default="{{ column.default|yesno:'on,off' }}"
+                                       aria-label="{{ group.title }} · {{ row.label }} · {% if column.channel == 'aa' %}AA{% else %}Discord{% endif %}"
+                                       {% if column.on %}checked{% endif %}>
+                            </label>
+                        {% endif %}
+                    {% endfor %}
+                </div>
+            {% endfor %}
+        </section>
+        {% endfor %}
+    </div>
+    <div class="notice-actions">
+        <span role="status" data-notice-status class="small text-body-secondary me-auto"></span>
+        <button type="button" class="btn btn-outline-secondary" data-notice-defaults hidden>Restore defaults</button>
+        <button type="submit" class="btn btn-primary">Save changes</button>
+    </div>
+</form>
+{% if watches %}
+<details class="notice-panel p-3 mt-2" id="stock-alerts">
+    <summary class="fw-bold">Watched listings ({{ watches|length }})</summary>
+    {% for watch in watches %}
+        <form method="post" action="{% url 'aamazon:watch_stock' watch.listing_id %}" class="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-2 mt-2 border-top">
+            {% csrf_token %}
+            <input type="hidden" name="source" value="notifications">
+            <span>
+                {% if watch.listing.active %}<a href="{% url 'aamazon:checkout' watch.listing_id %}">{{ watch.listing.title }}</a>{% else %}{{ watch.listing.title }} · Paused{% endif %}
+                <span class="small text-body-secondary"> · {{ watch.listing.location }}</span>
+            </span>
+            <button type="submit" class="btn btn-outline-secondary btn-sm" name="action" value="unwatch" aria-label="Cancel stock alert for {{ watch.listing.title }}">Cancel alert</button>
+        </form>
+    {% endfor %}
+</details>
+{% endif %}
+{% endblock %}

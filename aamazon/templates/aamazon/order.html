@@ -62,7 +62,7 @@
                 <button class="btn btn-primary" type="submit" name="action" value="quote">Send quote</button>
             {% elif order.status == "requested" %}
                 <h3 class="h5 fw-bold">Waiting for an importer</h3>
-                <p class="mb-0">You’ll receive an AA notification when an importer sends a quote.</p>
+                <p class="mb-0">Your quote will appear here. <a href="{% url 'aamazon:notifications' %}">Choose how to receive updates</a>.</p>
             {% elif order.status == "quoted" %}
                 <h3 class="h5 fw-bold mb-3">Import quote</h3>
                 <p class="fs-4 fw-bold mb-1 copy-value">{{ order.total|isk }}{% include "aamazon/copy.html" with value=order.total|contract_isk label="Copy exact total" only %}</p>

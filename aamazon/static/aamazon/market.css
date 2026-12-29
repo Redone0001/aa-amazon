@@ -276,3 +276,56 @@
     .aamazon .sales-totals .text-body-secondary { font-size: .875rem; }
     .aamazon .market-results td:last-child form.text-nowrap button { width: 100%; }
 }
+
+.aamazon .notice-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+    align-items: start;
+    gap: 1rem;
+}
+.aamazon .notice-panel {
+    overflow: hidden;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius-lg);
+}
+.aamazon .notice-grid > :nth-child(3) { grid-column: 1 / -1; }
+[data-theme="flatly"] .aamazon .notice-panel a { color: #08624f; }
+.aamazon .notice-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 4.5rem 5.75rem;
+    align-items: center;
+    font-size: .94rem;
+    padding: 0 .75rem 0 1rem;
+}
+.aamazon .notice-row > div { padding-block: .46rem; }
+.aamazon .notice-row + .notice-row { border-top: 1px solid var(--bs-border-color); }
+.aamazon .notice-header { background: var(--bs-tertiary-bg); min-height: 3rem; font-size: .83rem; font-weight: 700; }
+.aamazon .notice-row label { display: flex; align-items: center; justify-content: center; min-height: 2.5rem; gap: .3rem; padding: 0; }
+.aamazon .notice-row :is(label, input) { cursor: pointer; }
+.aamazon .notice-row input { margin: 0; }
+.aamazon .notice-row .form-switch input { width: 2.2rem; height: 1.18rem; }
+.aamazon .notice-row .form-switch input:checked { background-color: #087762; border-color: #087762; }
+.aamazon .notice-row .form-switch input:not(:checked) { border-color: #859099; }
+[data-theme="darkly"] .aamazon .notice-row .form-switch input:checked { background-color: #138b78; border-color: #4ab8a3; }
+.aamazon .notice-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: end;
+    gap: .6rem;
+    background-color: var(--bs-body-bg);
+    padding-block: .8rem;
+    margin-top: .5rem;
+    border-top: 1px solid var(--bs-border-color);
+}
+@container market (max-width: 32rem) {
+    .aamazon .notice-row { grid-template-columns: minmax(0, 1fr) 3.2rem 5rem; padding: 0 .25rem 0 .7rem; font-size: .875rem; }
+    .aamazon .notice-header { font-size: .8rem; }
+    .aamazon .notice-row label { min-height: 2.8rem; }
+    .aamazon .notice-actions button { flex: 1 1 auto; font-size: .875rem; padding-inline: .5rem; }
+    .aamazon .notice-actions span:not(:empty) { flex-basis: 100%; }
+    .aamazon .notice-actions span:empty { display: none; }
+}

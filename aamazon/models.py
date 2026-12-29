@@ -43,6 +43,22 @@ class Category(models.TextChoices):
     OTHER = "other", "Other"
 
 
+class NotificationPreference(models.Model):
+    """Only exceptions to AAmazon's delivery defaults are stored, per AA account."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        primary_key=True,
+        related_name="aamazon_notifications",
+    )
+    overrides = models.JSONField(default=dict)
+    revision = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        default_permissions = ()
+
+
 class ImporterRegistration(models.Model):
     """One opt-in per AA account, independent of the current main character."""
 

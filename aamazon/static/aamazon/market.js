@@ -8,6 +8,45 @@
         if (amount >= 1e6) return format(amount / 1e6, 3) + " M ISK";
         return exact(amount);
     };
+    const preferences = market.querySelector("[data-notification-form]");
+    if (preferences) {
+        const switches = [...preferences.querySelectorAll("[data-channel]")];
+        const defaults = preferences.querySelector("[data-notice-defaults]");
+        const status = preferences.querySelector("[data-notice-status]");
+        const columns = [...preferences.querySelectorAll("[data-all]")].map(master => {
+            const panel = master.closest(".notice-panel");
+            const inputs = switches.filter(input => panel.contains(input) && input.dataset.channel === master.dataset.all);
+            master.hidden = false;
+            master.addEventListener("change", () => {
+                for (const input of inputs) input.checked = master.checked;
+            });
+            return {master, inputs};
+        });
+        const dirty = () => switches.some(input => input.checked !== input.defaultChecked);
+        const update = () => {
+            for (const {master, inputs} of columns) {
+                const count = inputs.filter(input => input.checked).length;
+                master.checked = count === inputs.length;
+                master.indeterminate = count > 0 && !master.checked;
+            }
+            status.textContent = dirty() ? "Unsaved changes" : "";
+        };
+        defaults.hidden = false;
+        defaults.addEventListener("click", () => {
+            for (const input of switches) input.checked = input.dataset.default === "on";
+            update();
+        });
+        preferences.addEventListener("change", update);
+        const warn = event => {
+            if (dirty()) {
+                event.preventDefault();
+                event.returnValue = true;
+            }
+        };
+        window.addEventListener("beforeunload", warn);
+        preferences.addEventListener("submit", () => window.removeEventListener("beforeunload", warn));
+        update();
+    }
     const preview = market.querySelector("[data-price-preview]");
     if (preview) {
         const {amount, scale} = preview.closest("form").elements;

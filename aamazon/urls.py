@@ -13,6 +13,7 @@ urlpatterns = [
     path("listings/<int:pk>/order/", views.checkout, name="checkout"),
     path("orders/", views.order_list, name="orders"),
     path("summary/", views.summary, name="summary"),
+    path("notifications/", views.notifications, name="notifications"),
     path("orders/<int:pk>/", views.order_detail, name="order"),
     path("orders/<int:pk>/update/", views.update_order, name="update"),
     path("imports/new/", views.checkout, name="import"),

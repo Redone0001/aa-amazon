@@ -35,6 +35,7 @@
         {% if fulfiller %}
             <a {% if section == "sources" %}aria-current="page"{% endif %} href="{% url 'aamazon:sources' %}">Contract sync</a>
         {% endif %}
+        <a {% if section == "notifications" %}aria-current="page"{% endif %} href="{% url 'aamazon:notifications' %}"><i class="fa-solid fa-bell me-1" aria-hidden="true"></i>Notifications</a>
     </nav>
     {% block market_content %}{% endblock %}
     <span class="visually-hidden" data-copy-status role="status"></span>

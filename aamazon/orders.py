@@ -10,6 +10,7 @@ from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 
+from . import preferences
 from .discord import queue_event, queue_restock
 from .embeds import Notice, absolute_url
 from .models import (
@@ -41,32 +42,40 @@ def check_revision(obj, revision):
         raise ValidationError("This page is out of date. Reload it to review the latest changes.")
 
 
-def record(order, actor, message, *recipients, kind, former_seller_id=None):
+def record(order, actor, message, *, kind, former_seller=None):
     event = order.events.create(actor=actor, message=message)
     if kind is Notice.REQUESTED:
         registrations = ImporterRegistration.for_request(event).select_related(
             "user__profile__state"
         )
-        recipients = [
+        others = [
             entry.user
             for entry in registrations
             if entry.user.has_perms(("aamazon.basic_access", "aamazon.import_goods"))
         ]
-        queue_event(event, kind, importer_ids=[user.pk for user in recipients])
-        path = reverse("aamazon:review_request", args=[order.pk])
-        message = "A new import request is ready for a quote."
-        title = f"AAmazon · New import request · {order.reference}"
     else:
-        queue_event(event, kind, former_seller_id)
-        path = reverse("aamazon:order", args=[order.pk])
-        title = f"AAmazon · {order.reference}"
-    url = absolute_url(path) or path
+        others = [order.seller or former_seller]
+    recipients = [user for user in (order.buyer, *others) if user]
+    recipient_ids = [user.pk for user in recipients]
+    choices = preferences.choices_for(recipient_ids)
+    queue_event(event, kind, recipient_ids=recipient_ids, choices=choices)
     for user in recipients:
-        if user:
-            transaction.on_commit(
-                lambda user=user: notify.info(user, title, f"{message}\n{url}"),
-                robust=True,
-            )
+        buyer = user.pk == order.buyer_id
+        if not preferences.enabled(choices.get(user.pk, {}), "aa", kind.name, buyer=buyer):
+            continue
+        title = f"AAmazon · {order.reference}"
+        text = message
+        path = reverse("aamazon:order", args=[order.pk])
+        if kind is Notice.REQUESTED and not buyer:
+            title = f"AAmazon · New import request · {order.reference}"
+            text = "A new import request is ready for a quote."
+            path = reverse("aamazon:review_request", args=[order.pk])
+        elif not buyer and kind in (Notice.QUOTE_DECLINED, Notice.RETRACTED):
+            path = reverse("aamazon:desk")
+        body = f"{text}\n{absolute_url(path) or path}"
+        transaction.on_commit(
+            lambda user=user, title=title, body=body: notify.info(user, title, body), robust=True
+        )
 
 
 def commit_terms(order):
@@ -96,10 +105,20 @@ def stock_changed(listing):
         if watch.user.is_active and watch.user.has_perm("aamazon.basic_access")
     ]
     watches.delete()
-    queue_restock(listing, users)
+    choices = preferences.choices_for([user.pk for user in users])
+    queue_restock(
+        listing,
+        [
+            user
+            for user in users
+            if preferences.enabled(choices.get(user.pk, {}), "discord", "RESTOCK", buyer=True)
+        ],
+    )
     path = reverse("aamazon:checkout", args=[listing.pk])
     url = absolute_url(path) or path
     for user in users:
+        if not preferences.enabled(choices.get(user.pk, {}), "aa", "RESTOCK", buyer=True):
+            continue
         transaction.on_commit(
             lambda user=user: notify.info(
                 user,
@@ -191,7 +210,6 @@ def place_order(user, data, listing=None):
         order,
         recipient.character_name,
         "Import requested." if order.is_import else "Order placed.",
-        order.seller,
         kind=Notice.REQUESTED if order.is_import else Notice.PLACED,
     )
     return order
@@ -203,8 +221,7 @@ def change_order(user, pk, revision, action, terms=None):
     check_revision(order, revision)
     buyer = order.buyer_id == user.pk
     seller = order.seller_id == user.pk
-    other = order.seller if buyer else order.buyer
-    former_seller_id = None
+    former_seller = None
     actor = user.profile.main_character.character_name
 
     if (
@@ -231,7 +248,7 @@ def change_order(user, pk, revision, action, terms=None):
         message = "Quote accepted. Import in progress."
         kind = Notice.ACCEPTED
     elif action == "release" and (buyer or seller) and order.status == Status.QUOTED:
-        former_seller_id = order.seller_id
+        former_seller = order.seller
         order.seller = order.unit_price = order.delivery_hours = None
         order.seller_name = ""
         order.status = Status.REQUESTED
@@ -267,5 +284,5 @@ def change_order(user, pk, revision, action, terms=None):
     order.save()
     if order.status in (Status.WITHDRAWN, Status.DECLINED):
         release_stock(order)
-    record(order, actor, message, other, kind=kind, former_seller_id=former_seller_id)
+    record(order, actor, message, kind=kind, former_seller=former_seller)
     return order

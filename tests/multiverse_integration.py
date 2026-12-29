@@ -17,12 +17,15 @@ from aamazon.models import (
     DiscordDelivery,
     ImporterRegistration,
     MarketSettings,
+    NotificationPreference,
     Order,
     StockWatch,
     order_reference,
 )
 
 from .helpers import contract_for, path, token_for
+from .test_preferences import checked
+from .test_preferences import data as preference_data
 
 State = DiscordDelivery.State
 GUILD = 100000000000000001
@@ -91,6 +94,77 @@ def sale(guild, buyer, listing):
 
 def delivery(order, user, kind=Notice.PLACED):
     return DiscordDelivery.objects.get(event__order=order, user=user, kind=kind.name)
+
+
+def test_link_status_and_channel_settings(
+    guild, client, buyer, seller, listing, django_capture_on_commit_callbacks
+):
+    url = path("notifications")
+    client.force_login(seller)
+    page = client.get(url)
+    assert b"Discord linked" in page.content
+    fields = checked(page) - {"discord_seller_PLACED"}
+    assert "discord_buyer_PLACED" in fields and "aa_seller_PLACED" in fields
+    assert client.post(url, preference_data(page, *fields)).url == url
+    assert checked(client.get(url)) == fields
+    assert NotificationPreference.objects.get().overrides == {"discord_seller_PLACED": False}
+    with (
+        patch("aamazon.orders.notify.info") as native,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        orders.place_order(buyer, checkout(buyer), listing)
+    assert native.call_args.args[0] == seller
+    assert DiscordDelivery.objects.get().user == buyer
+    MultiDiscordUser.objects.filter(user=seller).update(activated=None)
+    page = client.get(url)
+    assert b"Check services" in page.content
+    assert checked(page) == fields
+
+
+def test_muting_pending_notifications_is_permanent(sale, buyer, seller, client, offline):
+    client.force_login(buyer)
+    url = path("notifications")
+    page = client.get(url)
+    original = checked(page)
+    muted = original - {"discord_buyer_PLACED"}
+    client.post(url, preference_data(page, *muted))
+    dm = delivery(sale, buyer)
+    assert dm.state == State.SKIPPED and dm.payload == {} and dm.next_attempt_at is None
+    assert delivery(sale, seller).state == State.PENDING
+    client.post(url, preference_data(client.get(url), *original))
+    assert NotificationPreference.objects.get().overrides == {}
+    tasks.deliver_discord(dm.pk)
+    offline[0].assert_not_called()
+    assert delivery(sale, buyer).state == State.SKIPPED
+
+
+def test_worker_checks_preferences_again(sale, seller, offline):
+    dm = delivery(sale, seller)
+    NotificationPreference.objects.create(user=seller, overrides={"discord_seller_PLACED": False})
+    tasks.deliver_discord(dm.pk)
+    offline[0].assert_not_called()
+    dm.refresh_from_db()
+    assert dm.state == State.SKIPPED and dm.payload == {}
+
+
+def test_mute_discord_alerts_only(
+    guild, buyer, importer, client, listing, django_capture_on_commit_callbacks
+):
+    client.force_login(importer)
+    ImporterRegistration.objects.create(user=importer)
+    StockWatch.objects.create(user=importer, listing=listing)
+    url = path("notifications")
+    page = client.get(url)
+    fields = checked(page) - {"discord_seller_REQUESTED", "discord_buyer_RESTOCK"}
+    client.post(url, preference_data(page, *fields))
+    with (
+        patch("aamazon.orders.notify.info") as native,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        orders.place_order(buyer, checkout(buyer))
+        orders.stock_changed(listing)
+    assert [c.args[0] for c in native.call_args_list] == [importer, importer]
+    assert DiscordDelivery.objects.get().user == buyer
 
 
 def test_select_server_or_turn_off(admin_client, guild):

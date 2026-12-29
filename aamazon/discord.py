@@ -10,7 +10,7 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
-from . import __version__
+from . import __version__, preferences
 from .embeds import Notice, message_payload, restock_payload
 from .models import DiscordDelivery, ImporterRegistration, MarketSettings, Status
 
@@ -19,19 +19,19 @@ State = DiscordDelivery.State
 MAX_ATTEMPTS = 5
 
 
-def queue_event(event, kind, former_seller_id=None, *, importer_ids=()):
+def queue_event(event, kind, *, recipient_ids=None, choices=None):
     """Snapshot each participant's view inside the order transaction. Publish only IDs."""
     if not apps.is_installed("aadiscordmultiverse"):
         return
     try:
         # A local notification error must not roll back a purchase or an ESI update.
         with transaction.atomic():
-            _enqueue(event, kind, former_seller_id, importer_ids)
+            _enqueue(event, kind, recipient_ids, choices)
     except Exception as exc:
         logger.error("Could not queue Discord for event %s (%s)", event.pk, type(exc).__name__)
 
 
-def _enqueue(event, kind, former_seller_id, importer_ids):
+def _enqueue(event, kind, recipient_ids, choices):
     guild_id = MarketSettings.get_solo().discord_guild_id
     if not guild_id:
         return
@@ -39,10 +39,15 @@ def _enqueue(event, kind, former_seller_id, importer_ids):
     from .tasks import deliver_discord
 
     order = event.order
-    others = importer_ids if kind is Notice.REQUESTED else (order.seller_id or former_seller_id,)
+    if recipient_ids is None:
+        recipient_ids = (order.buyer_id, order.seller_id)
+    if choices is None:
+        choices = preferences.choices_for(recipient_ids)
     payloads = {}
-    for user_id in (order.buyer_id, *others):
-        if user_id is None:
+    for user_id in recipient_ids:
+        if user_id is None or not preferences.discord_enabled(
+            choices.get(user_id, {}), kind.name, user_id, order.buyer_id
+        ):
             continue
         buyer = user_id == order.buyer_id
         if buyer not in payloads:
@@ -119,19 +124,41 @@ def claim(pk):
     return delivery
 
 
-def recipient(delivery):
+def linked_uid(user, guild_id, *, occurred_at=None):
+    """Resolve the same unambiguous activated account for delivery and settings status."""
     if not apps.is_installed("aadiscordmultiverse"):
         return None
     from aadiscordmultiverse.models import DiscordManagedServer, MultiDiscordUser
 
-    user = delivery.user
     if (
-        MarketSettings.get_solo().discord_guild_id != delivery.guild_id
-        or not user.is_active
+        not user.is_active
         or not user.has_perm("aamazon.basic_access")
-        or not DiscordManagedServer.user_can_access_guild(user, delivery.guild_id)
+        or not DiscordManagedServer.user_can_access_guild(user, guild_id)
     ):
         return None
+    links = list(
+        MultiDiscordUser.objects.filter(
+            user=user, guild_id=guild_id, activated__isnull=False
+        ).values_list("uid", "activated")[:2]
+    )
+    if len(links) != 1:
+        return None
+    uid, activated = links[0]
+    if uid <= 0 or (occurred_at is not None and activated > occurred_at):
+        return None
+    if (
+        MultiDiscordUser.objects.filter(guild_id=guild_id, uid=uid, activated__isnull=False)
+        .exclude(user=user)
+        .exists()
+    ):
+        return None
+    return uid
+
+
+def recipient(delivery):
+    if MarketSettings.get_solo().discord_guild_id != delivery.guild_id:
+        return None
+    user = delivery.user
     if delivery.restock_id:
         listing = delivery.restock
         if (
@@ -148,26 +175,7 @@ def recipient(delivery):
         if not can_receive_order(delivery, user):
             return None
 
-    # A new or ambiguous link must never receive a previous account's pending DMs.
-    links = list(
-        MultiDiscordUser.objects.filter(
-            user=user, guild_id=delivery.guild_id, activated__isnull=False
-        ).values_list("uid", "activated")[:2]
-    )
-    if len(links) != 1:
-        return None
-    uid, activated = links[0]
-    if uid <= 0 or activated > occurred_at:
-        return None
-    if (
-        MultiDiscordUser.objects.filter(
-            guild_id=delivery.guild_id, uid=uid, activated__isnull=False
-        )
-        .exclude(user=user)
-        .exists()
-    ):
-        return None
-    return uid
+    return linked_uid(user, delivery.guild_id, occurred_at=occurred_at)
 
 
 def can_receive_order(delivery, user):
@@ -267,8 +275,11 @@ def send_delivery(pk):
     try:
         if delivery.attempts > MAX_ATTEMPTS:
             raise SendError("Retry limit reached")
-        uid = recipient(delivery)
-        if uid is None:
+        choices = preferences.choices_for([delivery.user_id]).get(delivery.user_id, {})
+        buyer_id = None if delivery.restock_id else delivery.event.order.buyer_id
+        if not preferences.discord_enabled(choices, delivery.kind, delivery.user_id, buyer_id):
+            state, detail = State.SKIPPED, "Disabled in notification preferences"
+        elif (uid := recipient(delivery)) is None:
             state, detail = State.SKIPPED, "No eligible Multiverse link or access changed"
         else:
             send_message(delivery, uid)
