@@ -17,7 +17,8 @@ from .helpers import path, pilot
 
 
 @pytest.mark.django_db(transaction=True)
-def test_two_seeders_cannot_both_claim_one_order():
+@pytest.mark.parametrize("bulk", [False, True])
+def test_two_seeders_cannot_both_claim_the_same_orders(bulk):
     buyer = pilot("Buyer", 98101, "basic_access")
     members = [pilot(f"Seeder {i}", 98102 + i, "basic_access", "sell") for i in range(2)]
     group = Group.objects.create(name="Logistics")
@@ -37,11 +38,24 @@ def test_two_seeders_cannot_both_claim_one_order():
         dict(recipient=buyer.profile.main_character, ticket=order_reference(), quantity=3, note=""),
         item,
     )
+    if bulk:
+        extra = orders.place_order(
+            buyer,
+            dict(
+                recipient=buyer.profile.main_character,
+                ticket=order_reference(),
+                quantity=1,
+                note="",
+            ),
+            item,
+        )
     ready = Barrier(2, timeout=10)
 
     def claim(member):
         try:
             ready.wait()
+            if bulk:
+                return orders.claim_orders(member, team.pk, {order.pk: 1, extra.pk: 1})[0].seller_id
             return orders.claim_order(member, team.pk, order.pk, 1).seller_id
         except ValidationError:
             return None
@@ -54,7 +68,10 @@ def test_two_seeders_cannot_both_claim_one_order():
     item.refresh_from_db()
     assert results.count(None) == 1 and order.seller_id in results
     assert order.seller_id in [user.pk for user in members]
-    assert order.revision == order.events.count() == 2 and item.stock == 2
+    assert order.revision == order.events.count() == 2 and item.stock == (1 if bulk else 2)
+    if bulk:
+        extra.refresh_from_db()
+        assert extra.seller_id == order.seller_id and extra.events.count() == 2
 
 
 @pytest.mark.django_db(transaction=True)

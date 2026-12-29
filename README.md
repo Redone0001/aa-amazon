@@ -6,18 +6,18 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Version 0.8.0 opens [My orders](#my-orders) on active purchases with a copyable ISK total. Seeders can see the buyer’s current AA main and corporation in the [team queue](#team-seeding).
+Version 0.9.0 adds [per-character balances](#my-orders), [bulk claims](#team-seeding) and [combined contracts](#combined-contracts) for team orders.
 
-To upgrade from 0.7.x, install the new version, collect static files and reload the AA web process. This release adds no migrations. Upgrading from an earlier version also requires the [team seeding](#team-seeding) migration `0007_team_seeding`.
+**Upgrading from 0.8.0** requires migration `0008_combined_contracts`. Back up the database, install the release, run `python manage.py migrate aamazon`, collect static files and reload AA’s web processes, workers and Beat. Existing orders retain their original references and contract IDs. Seeders can start combining compatible orders after the upgrade.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.8.0-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.9.0-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.8.0) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.9.0) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.8.0/aa_amazon-0.8.0-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.9.0/aa_amazon-0.9.0-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -62,6 +62,8 @@ Both seller roles can connect contract sources. Only grant the importer role to 
 
 **Total to pay** uses the agreed unit price and quantity on each purchase in progress or awaiting contract acceptance. The total includes unclaimed team orders and direct trades awaiting confirmation. It covers every page and stays the same when you filter the list. Select **In progress** or **Contracts sent** to see those orders. The copy button gives the exact amount in ISK. Requests and quotes appear in the list and count towards payment once you accept a quote.
 
+Each delivery character has its own total, order count and unit count. Select a character to see their orders, or copy their exact ISK amount to fund that character. An order in a combined contract contributes only its own share.
+
 Open **History** to review completed, withdrawn and declined orders. They stay out of the total. An exchange may take time to appear as completed while contract sync catches up. For a direct trade, confirm receipt on the order.
 
 [Active purchases](docs/screenshots/darkly/orders.png) · [Phone purchases](docs/screenshots/darkly/orders-mobile.png) · [Order history](docs/screenshots/darkly/history.png)
@@ -74,11 +76,24 @@ Open **History** to review completed, withdrawn and declined orders. They stay o
 
 **Delivery.** Checkout reserves stock once and starts the delivery and withdrawal clocks. Eligible team members get an invitation through their selected AA and Discord channels. The **Order queue** shows the item, quantity, total, location, reference and deadline alongside the buyer’s current AA main and corporation. Search by main or corporation, or copy the main’s name. If the main is missing, the queue shows “Main unavailable”. The selected delivery character and buyer notes stay private until claim. Select **Claim** before sending anything. Only the first successful claimant receives the delivery details and uses their own character or corporation contract sources. The buyer can see which seeder took the order.
 
+**Bulk claims.** In **Order queue**, select a listing such as DPS Svipul, then **Claim all**. With **All matching orders** selected, this covers every unassigned order matching the current search and filters across all pages. Select checkboxes and **Claim selected** for a smaller set on one page. Your own purchases are excluded. If another seeder claims one of the selected orders first, review the refreshed queue and try again. New orders arriving after the page loaded stay in the queue.
+
 **Handoffs.** Use **Return to team** only if you have not sent a contract or handed over the goods. The button disappears after AA detects a contract or you request direct trade confirmation. The handoff keeps the reservation and original deadlines. **Decline** closes the order and restores reserved stock. Removing a member from the AA group ends their shared catalogue and queue access. Already assigned orders stay with their individual seller, so hand off any unsent orders before removing a seeder. Listings with no eligible seeders are hidden from buyers.
 
 **Team summary** counts the team's assigned and unclaimed orders once per listing. Select a count to see the corresponding queue entries. **My orders** and the personal **Summary** continue to show your own transactions.
 
 [New team listing](docs/screenshots/darkly/team-new.png) · [Shared listings](docs/screenshots/darkly/team-listings.png) · [Buyer view](docs/screenshots/darkly/team-order.png) · [Team queue](docs/screenshots/darkly/team-queue.png) · [Phone queue](docs/screenshots/team-queue-mobile.png)
+
+### Combined contracts
+
+1. Open **Team seeding → My contracts**. AAmazon groups your claimed goods by buyer, receiving character and delivery location within the selected team. Services, orders awaiting direct trade confirmation and contracts already detected by ESI stay separate.
+2. Check the item quantities, notes and order references. Use **Send separately** for individual contracts. Before combining, check EVE for any contracts you already sent that AA may still be syncing.
+3. Choose **Prepare combined contract** to fix the group and receive a short `AG-` title. Copy the recipient, exact ISK amount and title into one private item exchange in EVE. **Copy all order IDs** gives the individual references for your records. Later claims cannot change a prepared contract.
+4. Use **Split into separate orders** only before issuing the contract. Splitting retires the combined title. ESI matches a prepared group by its title, exact combined price, issuer, recipient and issue time. It tracks all included orders together. Buyers can also confirm the entire delivery manually.
+5. If ESI sees an outstanding contract expire or fail, its orders reopen with their original deadlines. Prepare a fresh title before sending again. Preparing a group does not extend the withdrawal lock. If the buyer withdraws an eligible order, the group is dissolved and only that order’s stock is restored.
+
+[Suggested delivery](docs/screenshots/darkly/combine.png) · [Prepared contract](docs/screenshots/darkly/prepared.png) · [Phone contract](docs/screenshots/darkly/prepared-mobile.png)
+
 
 ### Notification preferences
 
@@ -193,9 +208,9 @@ Importers see unquoted requests under **Import desk**. One importer at a time qu
 ### EVE contracts
 
 - Under **Contract sync**, add any personal issuing characters or a corporation via a character with the necessary EVE access. Choose **Check now** to test a source. The task runs on an AA worker. Refresh the page to see the last check or an access error.
-- Create a private **item exchange** in EVE, assigned to the exact receiving character. Use the order reference as the entire contract title and charge the exact order total, with no reward. Issue it from a connected character or on behalf of a connected corporation after the order is committed.
+- Create a private **item exchange** in EVE, assigned to the exact receiving character. Use the order reference or prepared group reference as the entire contract title. Charge the corresponding exact total with no reward. Issue it from a connected character or on behalf of a connected corporation after the order is committed.
 - AAmazon matches issuer, personal assignment, reference, price and issue time. An outstanding match shows **Contract sent**. A finished match accepted by the recipient completes the order. Rejected, cancelled, failed or expired contracts reopen the order when observed, preserving its original deadlines.
-- **Check the actual contents and pickup location in EVE.** The app tracks the contract header and status. It cannot certify the fitting, items or service. One order expects one contract. ESI caches and the polling interval can delay updates. If a contract falls outside ESI history or checking fails, the buyer can still confirm receipt manually.
+- **Check the actual contents and pickup location in EVE.** The app tracks the contract header and status. It cannot certify the fitting, items or service. ESI caches and the polling interval can delay updates. If a contract falls outside ESI history or checking fails, the buyer can still confirm receipt manually.
 
 The periodic task dispatches a check per connected source for sellers with active orders. The worker rechecks the token owner, character ownership, scope and corporation association. AA manages credentials and ESI caching. AAmazon retains matched contract IDs and expiry times, along with order history. Disconnecting a source leaves the AA token in place. Use AA's token management to revoke it.
 

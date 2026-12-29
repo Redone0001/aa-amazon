@@ -181,7 +181,10 @@ def message_payload(event, kind, *, buyer):
     elif order.total is not None:
         total = exact_isk(order.total)
         compact = isk(order.total)
-        field("Total", f"**{compact}**" + (f"\n{total}" if compact != total else ""))
+        field(
+            "This order" if order.combined_id else "Total",
+            f"**{compact}**" + (f"\n{total}" if compact != total else ""),
+        )
     if not released:
         if order.team_id:
             field("Seeding team", plain(order.team.name))
@@ -202,8 +205,15 @@ def message_payload(event, kind, *, buyer):
         field("Delivery due", f"<t:{due}:f>\n<t:{due}:R>")
     elif order.completed_at:
         field("Completed", f"<t:{int(order.completed_at.timestamp())}:f>")
-    if order.contract_id:
-        field("Contract ID", f"`{order.contract_id}`")
+    if order.combined_id:
+        group = order.combined
+        field(
+            "Combined contract",
+            f"`{group.reference}` · {group.size} orders · **{exact_isk(group.total)}**",
+            False,
+        )
+    if order.eve_contract_id:
+        field("Contract ID", f"`{order.eve_contract_id}`")
     if not sending:
         field("Order reference", f"`{order.reference}`")
 

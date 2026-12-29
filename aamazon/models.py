@@ -16,6 +16,10 @@ def order_reference():
     return "AA-" + secrets.token_hex(6).upper()
 
 
+def combined_reference():
+    return "AG-" + secrets.token_hex(6).upper()
+
+
 class MarketSettings(SingletonModel):
     discord_guild_id = models.PositiveBigIntegerField(
         "Discord Multiverse server",
@@ -185,6 +189,19 @@ class Status(models.TextChoices):
     DECLINED = "declined", "Declined"
 
 
+class CombinedContract(models.Model):
+    """A fixed set of orders, prepared for one outgoing item exchange."""
+
+    reference = models.CharField(max_length=15, unique=True, default=combined_reference)
+    created_at = models.DateTimeField(auto_now_add=True)
+    total = models.DecimalField(max_digits=15, decimal_places=2)
+    size = models.PositiveIntegerField(validators=[MinValueValidator(2)])
+    contract_id = models.PositiveBigIntegerField(unique=True, null=True)
+
+    class Meta:
+        default_permissions = ()
+
+
 class Order(models.Model):
     reference = models.CharField(
         max_length=15, default=order_reference, unique=True, editable=False
@@ -225,6 +242,9 @@ class Order(models.Model):
     due_at = models.DateTimeField(null=True)
     withdraw_at = models.DateTimeField(null=True)
     confirmation_requested = models.BooleanField(default=False)
+    combined = models.ForeignKey(
+        CombinedContract, related_name="orders", null=True, on_delete=models.PROTECT
+    )
     contract_id = models.PositiveBigIntegerField(unique=True, null=True)
     contract_expiry = models.DateTimeField(null=True)
     completed_at = models.DateTimeField(null=True)
@@ -252,6 +272,10 @@ class Order(models.Model):
         return f"{self.reference} · {self.title}"
 
     @property
+    def eve_contract_id(self):
+        return self.combined.contract_id if self.combined_id else self.contract_id
+
+    @property
     def total(self):
         if self.unit_price is not None:
             return self.quantity * self.unit_price
@@ -276,6 +300,7 @@ class Order(models.Model):
             and self.status == Status.OPEN
             and not self.confirmation_requested
             and not self.contract_id
+            and not self.combined_id
         )
 
     @property

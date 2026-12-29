@@ -9,10 +9,10 @@ from django.db import transaction
 from django.utils import timezone
 from esi.openapi_clients import ESIClientProvider
 
-from . import __version__
+from . import __version__, fulfillment
 from .embeds import Notice
-from .models import ContractSource, Order, Status
-from .orders import can_fulfill, record
+from .models import CombinedContract, ContractSource, Order, Status
+from .orders import can_fulfill, record, reopen_group
 
 logger = logging.getLogger(__name__)
 CHARACTER_SCOPE = "esi-contracts.read_character_contracts.v1"
@@ -83,6 +83,10 @@ def fetch_contracts(source):
 
 
 def matches(source, order, contract):
+    delivery = order.combined or order
+    earliest = (
+        order.combined.created_at if order.combined_id else (order.claimed_at or order.committed_at)
+    )
     issuer = contract.issuer_corporation_id if source.corporate else contract.issuer_id
     return (
         contract.for_corporation == source.corporate
@@ -90,53 +94,80 @@ def matches(source, order, contract):
         and contract.type == "item_exchange"
         and contract.availability == "personal"
         and contract.assignee_id == order.recipient_id
-        and (contract.title or "").strip().upper() == order.reference
+        and (contract.title or "").strip().upper() == delivery.reference
         and contract.price is not None
-        and Decimal(str(contract.price)) == order.total
+        and Decimal(str(contract.price)) == delivery.total
         and not contract.reward
-        and contract.date_issued >= (order.claimed_at or order.committed_at).replace(microsecond=0)
-        and (order.contract_id is None or order.contract_id == contract.contract_id)
+        and contract.date_issued >= earliest.replace(microsecond=0)
+        and (delivery.contract_id is None or delivery.contract_id == contract.contract_id)
     )
 
 
 @transaction.atomic
 def apply_contract(source, pk, contract):
     # Recheck after the network round trip. A buyer may already have confirmed or withdrawn.
-    order = (
-        Order.objects.select_for_update()
-        .filter(pk=pk, seller_id=source.seller_id, status__in=(Status.OPEN, Status.SENT))
-        .first()
+    candidates = Order.objects.filter(
+        pk=pk, seller_id=source.seller_id, status__in=(Status.OPEN, Status.SENT)
     )
-    if not order or not matches(source, order, contract):
+    group_id = candidates.values_list("combined_id", flat=True).first()
+    if group_id:
+        rows = fulfillment.lock_group(group_id)
+        if not any(row.pk == pk for row in rows):
+            return False
+    else:
+        rows = list(candidates.select_for_update().filter(combined=None))
+    if not rows:
+        return False
+    order = rows[0]
+    if (
+        order.seller_id != source.seller_id
+        or not order.is_live
+        or not matches(source, order, contract)
+    ):
+        return False
+    if not order.eve_contract_id and (
+        Order.objects.filter(contract_id=contract.contract_id).exists()
+        or CombinedContract.objects.filter(contract_id=contract.contract_id).exists()
+    ):
         return False
 
     now = timezone.now()
     if contract.status == "finished" and contract.acceptor_id == order.recipient_id:
-        order.status = Status.COMPLETED
-        order.completed_at = contract.date_completed or now
+        status = Status.COMPLETED
         message = f"Contract {contract.contract_id} completed."
         kind = Notice.COMPLETED
     elif contract.status == "outstanding" and contract.date_expired > now:
         if order.status == Status.SENT:
             return False
-        order.status = Status.SENT
+        status = Status.SENT
         message = f"Contract {contract.contract_id} issued."
         kind = Notice.CONTRACT
     elif order.status == Status.SENT and (
         contract.status in {"cancelled", "rejected", "failed", "deleted", "reversed"}
         or (contract.status == "outstanding" and contract.date_expired <= now)
     ):
-        order.status = Status.OPEN
+        status = Status.OPEN
         message = f"Contract {contract.contract_id} expired or was cancelled. Order reopened."
         kind = Notice.REOPENED
     else:
         return False
 
-    order.contract_id = contract.contract_id if order.status != Status.OPEN else None
-    order.contract_expiry = contract.date_expired if order.contract_id else None
-    order.revision += 1
-    order.save()
-    record(order, "EVE ESI", message, kind=kind)
+    if group_id:
+        if status == Status.OPEN:
+            reopen_group(rows, message)
+            return True
+        order.combined.contract_id = contract.contract_id
+        order.combined.save(update_fields=["contract_id"])
+    else:
+        order.contract_id = contract.contract_id if status != Status.OPEN else None
+    for row in rows:
+        row.status = status
+        if status == Status.COMPLETED:
+            row.completed_at = contract.date_completed or now
+        row.contract_expiry = contract.date_expired if row.eve_contract_id else None
+        row.revision += 1
+        row.save()
+        record(row, "EVE ESI", message, kind=kind)
     return True
 
 
@@ -158,11 +189,12 @@ def sync_source(pk):
         # Ignore disconnected or replaced credentials, and never persist unrelated ESI rows.
         if not ContractSource.objects.filter(pk=pk, token_id=source.token_id).exists():
             return 0
-        pending = dict(
-            Order.objects.filter(
+        pending = {
+            combined or reference: order_pk
+            for reference, combined, order_pk in Order.objects.filter(
                 seller_id=source.seller_id, status__in=(Status.OPEN, Status.SENT)
-            ).values_list("reference", "pk")
-        )
+            ).values_list("reference", "combined__reference", "pk")
+        }
         for contract in contracts:
             order_pk = pending.get((contract.title or "").strip().upper())
             if order_pk and apply_contract(source, order_pk, contract):

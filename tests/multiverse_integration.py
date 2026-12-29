@@ -11,7 +11,7 @@ from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
-from aamazon import contracts, discord, orders, tasks
+from aamazon import contracts, discord, fulfillment, orders, tasks
 from aamazon.embeds import Notice
 from aamazon.models import (
     DiscordDelivery,
@@ -94,6 +94,25 @@ def sale(guild, buyer, listing):
 
 def delivery(order, user, kind=Notice.PLACED):
     return DiscordDelivery.objects.get(event__order=order, user=user, kind=kind.name)
+
+
+def test_group_replaces_queued_single_contract_instructions(
+    guild, shared, team, buyer, seller, offline
+):
+    pair = [orders.place_order(buyer, checkout(buyer), shared) for _ in range(2)]
+    claimed = orders.claim_orders(seller, team.pk, {o.pk: o.revision for o in pair})
+    group = fulfillment.prepare(seller, team, {o.pk: o.revision for o in claimed})
+    for row in claimed:
+        tasks.deliver_discord(delivery(row, seller, Notice.CLAIMED).pk)
+        assert delivery(row, seller, Notice.CLAIMED).state == State.SKIPPED
+    source = contracts.register_source(seller, token_for(seller), False)
+    contract = contract_for(source, pair[0], title=group.reference, price=float(group.total))
+    assert contracts.apply_contract(source, pair[0].pk, contract)
+    for row in pair:
+        for user in [buyer, seller]:
+            payload = str(delivery(row, user, Notice.CONTRACT).payload)
+            assert group.reference in payload and "500,000,000 ISK" in payload
+            assert "4100042" in payload and row.reference in payload
 
 
 def test_team_invitation_claim_and_handoff(guild, shared, team, buyer, seeder, seller, offline):

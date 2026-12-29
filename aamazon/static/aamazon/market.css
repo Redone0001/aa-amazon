@@ -409,3 +409,52 @@
     .aamazon .notice-actions span:not(:empty) { flex-basis: 100%; }
     .aamazon .notice-actions span:empty { display: none; }
 }
+
+.aamazon .character-totals {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    gap: .75rem;
+}
+.aamazon .character-line, .aamazon .claim-bar {
+    background: var(--bs-tertiary-bg);
+    padding: .75rem 1rem;
+    border-radius: var(--bs-border-radius-lg);
+}
+.aamazon .character-line, .aamazon .delivery-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: .25rem .75rem;
+    flex-wrap: wrap;
+}
+.aamazon .character-line:has([aria-current]) { box-shadow: inset .22rem 0 var(--bs-success); }
+.aamazon .character-line a { text-decoration: none; }
+.aamazon .character-line a:hover { text-decoration: underline; }
+.aamazon .claim-bar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: .5rem .75rem;
+}
+.aamazon .claim-bar > div { grid-column: 1 / -1; }
+.aamazon .claim-bar select { min-width: 0; }
+.aamazon .team-queue input[type=checkbox] { width: 1.15rem; height: 1.15rem; cursor: pointer; border-color: var(--bs-secondary-color); }
+.aamazon .delivery-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(19rem, 1fr);
+    gap: clamp(1rem, 3cqi, 2rem);
+    scroll-margin-top: 1rem;
+}
+.aamazon .delivery-card:target { border-color: var(--bs-success); }
+.aamazon .delivery-item { padding-block: .85rem; border-bottom: 1px solid var(--bs-border-color); }
+.aamazon .delivery-item > span { font-variant-numeric: tabular-nums; }
+@container market (max-width: 50rem) {
+    .aamazon .team-heading nav { width: 100%; }
+    .aamazon .team-heading .btn { flex: 1; }
+    .aamazon .claim-bar { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .aamazon .claim-bar :is(label, select) { grid-column: 1 / -1; }
+    .aamazon .delivery-card { grid-template-columns: minmax(0, 1fr); }
+}
+@container market (max-width: 35rem) {
+    .aamazon .team-heading nav { display: grid !important; grid-template-columns: 1fr 1fr; }
+}

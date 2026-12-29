@@ -15,7 +15,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from esi.decorators import token_required
 from kombu.exceptions import OperationalError
 
-from . import contracts, discord, orders, preferences, sales, teams
+from . import contracts, discord, fulfillment, orders, preferences, sales, teams
 from .forms import ImportForm, ListingForm, PurchaseForm, TermsForm
 from .models import (
     Category,
@@ -449,6 +449,7 @@ def team_queue(request, team_pk):
         "team",
         team=team,
         team_tab="queue",
+        claims=fulfillment.claim_choices(request.user, team, items),
         items=paginate(request, items.order_by("due_at", "pk")),
         statuses=Status.choices,
         status=status,
@@ -456,6 +457,54 @@ def team_queue(request, team_pk):
         listing=listing,
         unclaimed=unclaimed,
     )
+
+
+@seller_only
+@not_while_impersonating
+@require_POST
+def bulk_claim(request, team_pk):
+    team = get_object_or_404(teams.for_user(request.user), pk=team_pk)
+    try:
+        revisions = fulfillment.selection(request.user, team, "claim", request.POST)
+        claimed = orders.claim_orders(request.user, team.pk, revisions)
+    except ValidationError as exc:
+        messages.error(request, exc.message)
+        return redirect("aamazon:team", team.pk)
+    noun = "order" if len(claimed) == 1 else "orders"
+    messages.success(request, f"Claimed {len(claimed)} {noun} for delivery.")
+    if all(order.category == Category.SERVICE for order in claimed):
+        return redirect("aamazon:team", team.pk)
+    return redirect("aamazon:deliveries", team.pk)
+
+
+@seller_only
+def deliveries(request, team_pk):
+    team = get_object_or_404(teams.for_user(request.user), pk=team_pk)
+    return page(
+        request,
+        "deliveries",
+        "My contracts",
+        "team",
+        team=team,
+        team_tab="deliveries",
+        cards=fulfillment.deliveries(request.user, team),
+        connected=ContractSource.objects.filter(seller=request.user, token__isnull=False).exists(),
+    )
+
+
+@seller_only
+@not_while_impersonating
+@require_POST
+def prepare_contract(request, team_pk):
+    team = get_object_or_404(teams.for_user(request.user), pk=team_pk)
+    try:
+        revisions = fulfillment.selection(request.user, team, "prepare", request.POST)
+        group = fulfillment.prepare(request.user, team, revisions)
+    except ValidationError as exc:
+        messages.error(request, exc.message)
+        return redirect("aamazon:deliveries", team.pk)
+    messages.success(request, f"Prepared {group.reference}. Create the private contract in EVE.")
+    return redirect(reverse("aamazon:deliveries", args=[team.pk]) + "#" + group.reference)
 
 
 @seller_only
@@ -508,20 +557,28 @@ def order_list(request, desk=False):
     query = request.GET.get("q", "").strip()[:120]
     selection = {}
     payment = None
+    characters = []
+    recipient = None
     has_sales = False
     if desk:
         if not user.has_perm("aamazon.import_goods"):
             raise PermissionDenied
         items = unquoted(user).order_by("created_at", "pk")
     else:
-        items = Order.objects.select_related("team").defer("description", "note")
+        items = Order.objects.select_related("team", "combined").defer("description", "note")
         has_sales = (
             role != "buyer" or orders.can_fulfill(user) or items.filter(seller=user).exists()
         )
         if role == "buyer":
             items = items.filter(buyer=user)
             if not history:
-                payment = sales.purchase_totals(user)
+                payment, characters = sales.purchase_totals(user)
+                selected = request.GET.get("recipient")
+                recipient = next(
+                    (row for row in characters if str(row["recipient_id"]) == selected), None
+                )
+                if recipient:
+                    items = items.filter(recipient_id=recipient["recipient_id"])
         elif role == "seller":
             items = items.filter(seller=user)
             listing = request.GET.get("listing", "")
@@ -551,6 +608,7 @@ def order_list(request, desk=False):
         items = items.filter(
             Q(title__icontains=query)
             | Q(team__name__icontains=query)
+            | Q(combined__reference__icontains=query)
             | Q(reference__icontains=query)
             | Q(recipient_name__icontains=query)
             | Q(seller_name__icontains=query)
@@ -571,7 +629,9 @@ def order_list(request, desk=False):
         group=group,
         has_sales=has_sales,
         payment=payment,
-        filtered=bool(query or (not desk and (selection or status != group))),
+        characters=characters,
+        recipient=recipient,
+        filtered=bool(query or recipient or (not desk and (selection or status != group))),
         q=query,
         statuses=[(s.value, s.label) for s in statuses],
         selection=selection,
@@ -605,7 +665,7 @@ def review_request(request, pk):
 
 @access
 def order_detail(request, pk, form=None):
-    order = get_object_or_404(orders.visible_orders(request.user), pk=pk)
+    order = get_object_or_404(orders.visible_orders(request.user).select_related("combined"), pk=pk)
     buyer = order.buyer_id == request.user.pk
     seller = order.seller_id == request.user.pk
     quoting = not buyer and order.status == Status.REQUESTED
@@ -615,6 +675,14 @@ def order_detail(request, pk, form=None):
         order.reference,
         "desk" if quoting else "orders",
         order=order,
+        member_of_team=seller
+        and order.team_id
+        and teams.for_user(request.user).filter(pk=order.team_id).exists(),
+        members=orders.visible_orders(request.user)
+        .filter(combined=order.combined_id)
+        .order_by("pk")
+        if order.combined_id
+        else [],
         buyer=buyer,
         seller=seller,
         quoting=quoting,
@@ -642,6 +710,8 @@ def update_order(request, pk):
         messages.error(request, exc.message)
     else:
         messages.success(request, "Order updated.")
+        if action == "split" and teams.for_user(request.user).filter(pk=order.team_id).exists():
+            return redirect("aamazon:deliveries", order.team_id)
         if action == "release":
             if order.buyer_id != request.user.pk:
                 return redirect(reverse("aamazon:orders") + "?role=seller")

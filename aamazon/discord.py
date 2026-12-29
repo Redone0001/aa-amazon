@@ -180,6 +180,13 @@ def recipient(delivery):
 def can_receive_order(delivery, user):
     order = delivery.event.order
     if (
+        order.combined_id
+        and user.pk == order.seller_id
+        and delivery.kind in (Notice.CLAIMED.name, Notice.REOPENED.name)
+    ):
+        # A queued single-order title is obsolete once the seeder prepares a group.
+        return False
+    if (
         delivery.kind in (Notice.TEAM_ORDER.name, Notice.RETURNED.name)
         and user.pk != order.buyer_id
     ):

@@ -9,7 +9,7 @@
 <form method="get" class="market-filter mb-3" role="search">
     {% if listing %}<input type="hidden" name="listing" value="{{ listing }}">{% endif %}
     <div class="search-wrap"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-        <input aria-label="Search team orders" class="form-control" type="search" name="q" value="{{ q }}" placeholder="Item, buyer, corp, seeder, location or reference" maxlength="120">
+        <input aria-label="Search team orders" class="form-control" type="search" name="q" value="{{ q }}" placeholder="Item, buyer or corp" maxlength="120">
     </div>
     <select name="status" class="form-select" aria-label="Team order status">
         <option value="pipeline" {% if status == "pipeline" %}selected{% endif %}>In the pipeline</option>
@@ -24,6 +24,22 @@
     {% if q or listing or status != 'pipeline' %}<a class="btn btn-link text-reset" href="{{ request.path }}">Reset</a>{% endif %}
 </form>
 {% if listing %}<p class="small">Showing orders for listing #{{ listing }}.</p>{% endif %}
+{% if claims %}
+    <form method="post" action="{% url 'aamazon:bulk_claim' team.pk %}" id="claim-orders" class="claim-bar mb-3">
+        {% csrf_token %}
+        <input type="hidden" name="snapshot" value="{{ claims.snapshot }}">
+        <label for="claim-scope" class="fw-bold">Claim by listing</label>
+        <select id="claim-scope" class="form-select form-select-sm" name="scope">
+            <option value="all">All matching orders ({{ claims.count }})</option>
+            {% for offer in claims.offers %}
+                <option value="{{ offer.pk|unlocalize }}">{{ offer.title }} · #{{ offer.pk }} · {{ offer.orders }} order{{ offer.orders|pluralize }} · {{ offer.units }} unit{{ offer.units|pluralize }}</option>
+            {% endfor %}
+        </select>
+        <button class="btn btn-sm btn-primary" type="submit" name="action" value="all" data-confirm="Claim all unassigned orders for this selection across every page?">Claim all</button>
+        <button class="btn btn-sm btn-outline-primary" type="submit" name="action" value="selected">Claim selected</button>
+        <div class="small text-body-secondary">Claim all covers every matching page. Use the checkboxes for individual orders on this page.</div>
+    </form>
+{% endif %}
 {% if items %}
     <div class="market-results">
         <table class="table align-middle mb-0 team-queue" aria-label="Team order queue">
@@ -34,10 +50,14 @@
             <tbody>
             {% for order in items %}
                 <tr>
-                    <td><div>
+                    <td><div class="d-flex align-items-center gap-2">
+                        {% if order.needs_seeder and order.buyer_id != user.pk %}
+                            <input type="checkbox" class="form-check-input m-0 flex-shrink-0" name="chosen" form="claim-orders" value="{{ order.pk|unlocalize }}" aria-label="Select {{ order.reference }}">
+                        {% endif %}
+                        <div>
                         {% include "aamazon/product.html" with item=order %}
                         <div class="small text-body-secondary mt-2"><i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i>{{ order.location }}</div>
-                    </div></td>
+                    </div></div></td>
                     <td data-field="Buyer"><div>
                         {% if order.buyer_main %}
                             {% include "aamazon/name.html" with name=order.buyer_main label="Copy buyer main" only %}

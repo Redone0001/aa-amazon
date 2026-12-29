@@ -1,5 +1,5 @@
 {% extends "aamazon/base.html" %}
-{% load aamazon tz %}
+{% load aamazon tz l10n %}
 {% block market_content %}
 {% if desk %}
     <form method="post" action="{% url 'aamazon:importer_registration' %}" class="market-panel p-3 d-flex align-items-center justify-content-between gap-3 flex-wrap mb-4">
@@ -58,6 +58,20 @@
             </a>
             <p class="small text-body-secondary mb-0">Totals cover all pages, even when filtered. Import quotes count once accepted.</p>
         </section>
+        {% if characters %}
+            <section class="character-totals mb-3" aria-label="Amounts by delivery character">
+                {% for row in characters %}
+                    <div class="character-line">
+                        <div>
+                            <a class="fw-bold text-reset" href="?recipient={{ row.recipient_id|unlocalize }}"{% if recipient == row %} aria-current="page"{% endif %}>{{ row.name }} <i class="fa-solid fa-angle-right ms-1" aria-hidden="true"></i></a>
+                            <div class="small text-body-secondary">{{ row.orders }} order{{ row.orders|pluralize }} · {{ row.units }} unit{{ row.units|pluralize }}</div>
+                        </div>
+                        <span class="copy-value fw-bold">{{ row.total|exact_isk }}{% include "aamazon/copy.html" with value=row.total|contract_isk label="Copy character total" only %}</span>
+                    </div>
+                {% endfor %}
+            </section>
+            {% if recipient %}<p class="small">Showing orders for {{ recipient.name }}. <a class="text-reset" href="?role=buyer">Show all characters</a></p>{% endif %}
+        {% endif %}
     {% endif %}
 {% endif %}
 {% if selection %}
@@ -65,6 +79,7 @@
         {% if perms.aamazon.sell %}<a href="{% url 'aamazon:summary' %}">Back to summary</a>{% endif %}</p>
 {% endif %}
 <form method="get" class="market-filter mb-3" role="search">
+    {% if recipient %}<input type="hidden" name="recipient" value="{{ recipient.recipient_id|unlocalize }}">{% endif %}
     {% for key, value in selection.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
     <div class="search-wrap"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
         <input aria-label="Search orders" class="form-control" type="search" name="q" value="{{ q }}" placeholder="Order or reference" maxlength="120">
@@ -115,7 +130,9 @@
                             {% include "aamazon/name.html" with name=order.recipient_name label="Copy recipient name" only %}<div class="small text-body-secondary">{% if order.team_id %}{{ order.team.name }}{% else %}Sale{% endif %}</div>
                         {% endif %}
                     </div></td>
-                    <td data-field="Status">{% include "aamazon/status.html" %}</td>
+                    <td data-field="Status"><div>{% include "aamazon/status.html" %}
+                        {% if order.combined_id %}<div class="small text-body-secondary mt-1">{{ order.combined.reference }}</div>{% endif %}
+                    </div></td>
                     {% if history %}
                         <td data-field="Closed (UTC)">{{ order.updated_at|utc|date:"j M Y, H:i" }}</td>
                     {% else %}

@@ -1,0 +1,9 @@
+{% load aamazon %}
+<dl class="copy-reference mb-3">
+    <dt>Assign to</dt>
+    <dd><strong>{{ recipient }}</strong>{% include "aamazon/copy.html" with value=recipient label="Copy recipient name" only %}</dd>
+    <dt>You receive</dt>
+    <dd><strong>{{ total|exact_isk }}</strong>{% include "aamazon/copy.html" with value=total|contract_isk label="Copy exact total" only %}</dd>
+    <dt>Contract title</dt>
+    <dd><strong>{{ reference }}</strong>{% include "aamazon/copy.html" with value=reference label="Copy contract title" only %}</dd>
+</dl>

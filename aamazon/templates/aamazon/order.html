@@ -25,10 +25,19 @@
                 {% if order.due_at %}
                     <dt>Due</dt><dd>{{ order.due_at|utc|date:"j M Y, H:i" }} UTC</dd>
                 {% endif %}
-                {% if order.contract_id %}
-                    <dt>Contract ID</dt><dd>{{ order.contract_id }}</dd>
+                {% if order.eve_contract_id %}
+                    <dt>Contract ID</dt><dd>{{ order.eve_contract_id|unlocalize }}</dd>
                 {% endif %}
             </dl>
+            {% if order.combined_id %}
+                <h3 class="h6 fw-bold mt-4">Combined contract · {{ order.combined.reference }}</h3>
+                <div class="small text-body-secondary mb-2">{{ order.combined.size }} orders · {{ order.combined.total|exact_isk }} total</div>
+                <ul class="list-unstyled mb-0">
+                    {% for row in members %}
+                        <li><a class="text-reset" href="{% url 'aamazon:order' row.pk %}">{{ row.reference }}</a> · {{ row.quantity }} × {{ row.title }}</li>
+                    {% endfor %}
+                </ul>
+            {% endif %}
             {% if order.janice_url %}
                 <a class="btn btn-outline-primary mt-3" href="{{ order.janice_url }}" target="_blank" rel="noopener noreferrer">Open Janice appraisal <i class="fa-solid fa-arrow-up-right-from-square ms-1"></i></a>
             {% endif %}
@@ -86,17 +95,22 @@
                     <h3 class="h5 fw-bold">Contract sent</h3>
                     <p>ESI matched a contract for this order. Check the contents and price in EVE before accepting.</p>
                     <p class="small text-body-secondary">Expires {{ order.contract_expiry|utc|date:"j M Y, H:i" }} UTC</p>
+                {% elif order.combined_id %}
+                    <h3 class="h5 fw-bold">Combined delivery</h3>
+                    {% if seller %}
+                        <p>Include all {{ order.combined.size }} orders in one private item exchange.</p>
+                        {% include "aamazon/contract_fields.html" with recipient=order.recipient_name total=order.combined.total reference=order.combined.reference only %}
+                        {% include "aamazon/split.html" %}
+                    {% else %}
+                        <p>{{ order.seller_name }} prepared a single delivery to {{ order.recipient_name }} for all {{ order.combined.size }} orders.</p>
+                    {% endif %}
                 {% elif seller %}
                     <h3 class="h5 fw-bold">Send an item exchange</h3>
                     <p>Use these values for a private contract in EVE.</p>
-                    <dl class="copy-reference mb-3">
-                        <dt>Assign to</dt>
-                        <dd><strong>{{ order.recipient_name }}</strong>{% include "aamazon/copy.html" with value=order.recipient_name label="Copy recipient name" only %}</dd>
-                        <dt>You receive</dt>
-                        <dd><strong>{{ order.total|exact_isk }}</strong>{% include "aamazon/copy.html" with value=order.total|contract_isk label="Copy exact total" only %}</dd>
-                        <dt>Contract title</dt>
-                        <dd><strong>{{ order.reference }}</strong>{% include "aamazon/copy.html" with value=order.reference label="Copy contract title" only %}</dd>
-                    </dl>
+                    {% include "aamazon/contract_fields.html" with recipient=order.recipient_name total=order.total reference=order.reference only %}
+                    {% if order.team_id and order.category != "service" and not order.confirmation_requested and member_of_team %}
+                        <p class="small"><a class="text-reset" href="{% url 'aamazon:deliveries' order.team_id %}">Check My contracts</a> to combine deliveries for this character.</p>
+                    {% endif %}
                     {% if fulfiller %}
                         <p class="small">{% if connected %}Use a character or corporation linked in{% else %}Connect your character or corporation for automatic checks in{% endif %} <a href="{% url 'aamazon:sources' %}">Contract sync</a>.</p>
                     {% endif %}
@@ -119,7 +133,10 @@
                     <h3 class="h5 fw-bold">Waiting for delivery</h3>
                     <p>{% if order.confirmation_requested %}The seller has asked you to confirm a direct trade.{% else %}Look for a contract assigned to {{ order.recipient_name }} or arrange a direct trade with {{ order.seller_name }}.{% endif %}</p>
                 {% endif %}
-                {% if buyer %}
+                {% if buyer and order.combined_id %}
+                    <button class="btn btn-primary" name="action" value="confirm_group" data-confirm="Have you received all {{ order.combined.size }} orders? This permanently completes the entire delivery.">Confirm all {{ order.combined.size }} orders received</button>
+                    <p class="small text-body-secondary mt-2 mb-0">Confirm only after receiving every item in the combined delivery.</p>
+                {% elif buyer %}
                     <button class="btn btn-primary" name="action" value="confirm" data-confirm="Have you received everything? This permanently completes the order.">Confirm receipt</button>
                     <p class="small text-body-secondary mt-2 mb-0">Only confirm once you have received all goods or services.</p>
                 {% endif %}

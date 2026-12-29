@@ -15,7 +15,7 @@ from playwright.sync_api import expect, sync_playwright
 from aamazon import contracts, orders
 from aamazon.models import Listing, MarketSettings, SeedingTeam, order_reference
 
-from .helpers import contract_for, path, pilot, token_for
+from .helpers import add_character, contract_for, path, pilot, token_for
 
 SCREENSHOTS = Path("docs/screenshots")
 MOBILE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
@@ -70,11 +70,11 @@ Large Remote Shield Booster II x4"""
     contracts.register_source(main, token_for(main), False)
     contracts.register_source(main, token_for(main, corporate=True), True)
 
-    def purchase(user, item=None, quantity=1):
+    def purchase(user, item=None, quantity=1, recipient=None):
         return orders.place_order(
             user,
             dict(
-                recipient=user.profile.main_character,
+                recipient=recipient or user.profile.main_character,
                 ticket=order_reference(),
                 quantity=quantity,
                 note="",
@@ -89,7 +89,7 @@ Large Remote Shield Booster II x4"""
     orders.change_order(main, complete.pk, complete.revision, "confirm")
     sent = purchase(main, listed[3])
     contracts.apply_contract(source, sent.pk, contract_for(source, sent))
-    purchase(main, listed[2])
+    purchase(main, listed[2], recipient=add_character(main, "Vela Nox", 90000107))
     request = purchase(main)
     orders.change_order(
         orin, request.pk, request.revision, "quote", dict(price=156000000, delivery_hours=24)
@@ -390,8 +390,13 @@ def test_market_theme(live_server, settings, theme, width, height):
         url = page.url
         visit("orders")
         capture("orders")
+        copy_value("Copy character total", "765000000")
         copy_value("Copy total to pay", "2015000000")
         copy_value("Copy exact total", "470000000")
+        page.locator(".character-totals").get_by_text("Vela Nox").click()
+        page.get_by_text("Show all characters").wait_for()
+        assert page.locator(".market-results tbody tr").count() == 1
+        assert "Jump freighter delivery" in page.locator(".market-results").inner_text()
         page.get_by_role("link", name="History", exact=True).click()
         page.locator(".market-results").get_by_text("Completed", exact=True).wait_for()
         assert not page.locator(".payment-summary").count()
@@ -522,5 +527,30 @@ def test_market_theme(live_server, settings, theme, width, height):
         page.get_by_text("Send an item exchange").wait_for()
         page.get_by_role("button", name="Return to team").click()
         page.get_by_text("Unclaimed", exact=True).wait_for()
+        page = seeder
+        page.get_by_role("button", name="Return to team").click()
+        page.locator("#claim-scope").select_option(index=1)
+        assert page.get_by_role("checkbox", name="Select AA-").count() == 2
+        page.get_by_role("button", name="Claim all", exact=True).click()
+        page.get_by_role("button", name="Prepare combined contract").wait_for()
+        visit("deliveries", team.pk)
+        capture("combine")
+        copy_value("Copy combined total", "1240000000")
+        ids = page.locator(".delivery-item a:first-child").all_inner_texts()
+        assert len(ids) == 2
+        copy_value("Copy all order IDs", " ".join(ids))
+        page.get_by_role("button", name="Prepare combined contract").click()
+        page.get_by_role("button", name="Split into separate orders").wait_for()
+        visit("deliveries", team.pk)
+        capture("prepared")
+        title = page.locator(".copy-reference dd strong").last.inner_text()
+        assert title.startswith("AG-")
+        copy_value("Copy contract title", title)
+        copy_value("Copy recipient name", "Iris Vale")
+        copy_value("Copy exact total", "1240000000")
+        page = buyer_page
+        page.reload()
+        page.get_by_role("button", name="Confirm all 2 orders received").click()
+        page.get_by_text("Buyer confirmed receipt of the combined delivery.").wait_for()
         assert not errors, errors
         browser.close()

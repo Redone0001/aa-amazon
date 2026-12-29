@@ -10,7 +10,7 @@ from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 
-from . import preferences, teams
+from . import fulfillment, preferences, teams
 from .discord import queue_event, queue_restock
 from .embeds import Notice, absolute_url
 from .models import (
@@ -267,7 +267,28 @@ def place_order(user, data, listing=None):
 def claim_order(user, team_id, pk, revision):
     """Only one team member may get the buyer's details and send the order."""
     order = get_object_or_404(Order.objects.select_for_update(), pk=pk, team_id=team_id)
-    if user.pk == order.buyer_id or not teams.for_user(user).filter(pk=team_id).exists():
+    if not teams.for_user(user).filter(pk=team_id).exists():
+        raise PermissionDenied
+    return assign(user, order, revision)
+
+
+@transaction.atomic
+def claim_orders(user, team_id, revisions):
+    """Lock in the same order for overlapping selections. A stale selection claims nothing."""
+    if not teams.for_user(user).filter(pk=team_id).exists():
+        raise PermissionDenied
+    rows = list(
+        Order.objects.select_for_update().filter(team_id=team_id, pk__in=revisions).order_by("pk")
+    )
+    if not rows or len(rows) != len(revisions):
+        raise ValidationError("The queue changed. Review the current orders and try again.")
+    for order in rows:
+        assign(user, order, revisions[order.pk])
+    return rows
+
+
+def assign(user, order, revision):
+    if user.pk == order.buyer_id:
         raise PermissionDenied
     if not order.needs_seeder:
         raise ValidationError("This order is no longer available to claim.")
@@ -281,10 +302,73 @@ def claim_order(user, team_id, pk, revision):
     return order
 
 
+def reopen_group(rows, message, *, withdrawing=None):
+    group = rows[0].combined
+    for row in rows:
+        row.combined = row.contract_expiry = None
+        row.status = Status.OPEN
+        row.revision += 1
+        row.save()
+        if row != withdrawing:
+            record(row, "EVE ESI", message, kind=Notice.REOPENED)
+        else:
+            row.events.create(actor="EVE ESI", message=message)
+    group.delete()
+
+
+def change_combined(user, pk, revision, action, group_id):
+    rows = fulfillment.lock_group(group_id)
+    order = next((o for o in rows if o.pk == pk), None)
+    if not order:
+        raise ValidationError("These orders changed. Reload the page before trying again.")
+    check_revision(order, revision)
+    actor = user.profile.main_character.character_name
+    if action == "split" and user.pk == order.seller_id and order.status == Status.OPEN:
+        fulfillment.separate(rows, actor)
+    elif action == "confirm_group" and user.pk == order.buyer_id and order.is_live:
+        now = timezone.now()
+        for row in rows:
+            row.status = Status.COMPLETED
+            row.completed_at = now
+            row.revision += 1
+            row.save()
+            record(
+                row,
+                actor,
+                "Buyer confirmed receipt of the combined delivery.",
+                kind=Notice.CONFIRMED,
+            )
+    elif action == "withdraw" and user.pk == order.buyer_id:
+        if not order.can_withdraw:
+            raise ValidationError("You cannot withdraw this order yet.")
+        if order.status == Status.SENT:
+            reopen_group(rows, "Combined contract expired. Order reopened.", withdrawing=order)
+        else:
+            fulfillment.separate(rows, actor)
+        withdraw(order, actor)
+    else:
+        raise PermissionDenied
+    return order
+
+
+def withdraw(order, actor):
+    order.status = Status.WITHDRAWN
+    order.revision += 1
+    order.save()
+    release_stock(order)
+    record(order, actor, "Order withdrawn.", kind=Notice.WITHDRAWN)
+
+
 @transaction.atomic
 def change_order(user, pk, revision, action, terms=None):
-    order = get_object_or_404(visible_orders(user).select_for_update(), pk=pk)
+    visible = visible_orders(user)
+    group_id = visible.filter(pk=pk).values_list("combined_id", flat=True).first()
+    if group_id:
+        return change_combined(user, pk, revision, action, group_id)
+    order = get_object_or_404(visible.select_for_update(), pk=pk)
     check_revision(order, revision)
+    if order.combined_id:
+        raise ValidationError("This order was just combined. Reload the page.")
     buyer = order.buyer_id == user.pk
     seller = order.seller_id == user.pk
     former_seller = None
@@ -332,9 +416,8 @@ def change_order(user, pk, revision, action, terms=None):
     elif action == "withdraw" and buyer:
         if not order.can_withdraw:
             raise ValidationError("You cannot withdraw this order yet.")
-        order.status = Status.WITHDRAWN
-        message = "Order withdrawn."
-        kind = Notice.WITHDRAWN
+        withdraw(order, actor)
+        return order
     elif action == "decline" and seller and order.status == Status.OPEN:
         order.status = Status.DECLINED
         message = "Seller declined the order."
@@ -357,7 +440,7 @@ def change_order(user, pk, revision, action, terms=None):
         raise PermissionDenied
     order.revision += 1
     order.save()
-    if order.status in (Status.WITHDRAWN, Status.DECLINED):
+    if order.status == Status.DECLINED:
         release_stock(order)
     record(order, actor, message, kind=kind, former_seller=former_seller, seeders=seeders)
     return order
