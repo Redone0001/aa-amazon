@@ -1,0 +1,53 @@
+{% extends "aamazon/base.html" %}
+{% load django_bootstrap5 aamazon l10n %}
+{% block market_content %}
+<h2 class="h4 fw-bold mb-3">{{ title }}</h2>
+<form method="post">
+    {% csrf_token %}{{ form.ticket }}
+    {% if form.ticket.errors %}<div class="alert alert-danger" role="alert">{{ form.ticket.errors.0 }}</div>{% endif %}
+    {% bootstrap_form_errors form type="non_fields" %}
+    <div class="market-split">
+        <section class="market-panel">
+            {% if item %}
+                {% include "aamazon/product.html" %}
+                <dl class="facts mt-4">
+                    <dt>Seller</dt><dd>{{ item.seller_name }}</dd>
+                    <dt>Location</dt><dd>{{ item.location }}</dd>
+                    <dt>Unit price</dt><dd>{{ item.price|exact_isk }}</dd>
+                    <dt>Estimated delivery</dt><dd>{{ item.delivery_hours|duration }}</dd>
+                </dl>
+                {% if item.description %}
+                    <h3 class="h6 fw-bold mt-4">Description</h3>
+                    <pre class="item-list">{{ item.description }}</pre>
+                {% endif %}
+            {% else %}
+                <h3 class="h5 fw-bold mb-3">What do you need?</h3>
+                {% bootstrap_field form.title %}
+                {% bootstrap_field form.items %}
+                {% bootstrap_field form.location wrapper_class="" %}
+            {% endif %}
+        </section>
+        <section class="market-panel">
+            <h3 class="h5 fw-bold mb-3">{% if item %}Your order{% else %}Delivery details{% endif %}</h3>
+            {% bootstrap_field form.recipient %}
+            {% if item %}{% bootstrap_field form.quantity %}{% endif %}
+            {% bootstrap_field form.note %}
+            {% if item %}
+                <div class="border-top pt-3 mb-3 d-flex align-items-baseline justify-content-between gap-2 flex-wrap">
+                    <span class="fw-bold">Total</span>
+                    <output class="text-end" data-unit-price="{{ item.price|unlocalize }}" aria-live="polite">
+                        <strong class="fs-5">{{ item.price|isk }}</strong><br><span class="small text-body-secondary">{{ item.price|exact_isk }}</span>
+                    </output>
+                </div>
+                <p class="small text-body-secondary">The seller has {{ item.delivery_hours|duration }} to deliver. You can withdraw an unfulfilled order {{ policy.withdrawal_grace_hours|duration }} after that estimate.</p>
+            {% else %}
+                <p class="small text-body-secondary">Importers can see your request and quote a total in ISK. Delivery time starts when you accept a quote. You can withdraw freely until then.</p>
+            {% endif %}
+            <div class="d-flex flex-wrap gap-2">
+                <button class="btn btn-primary" type="submit">{% if item %}Place order{% else %}Request import{% endif %}</button>
+                <a class="btn btn-outline-secondary" href="{% url 'aamazon:market' %}">Cancel</a>
+            </div>
+        </section>
+    </div>
+</form>
+{% endblock %}

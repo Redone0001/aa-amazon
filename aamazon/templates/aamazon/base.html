@@ -1,0 +1,40 @@
+{% extends "allianceauth/base-bs5.html" %}
+{% load static %}
+{% block page_title %}{{ title }} · AAmazon{% endblock %}
+{% block extra_css %}
+    {{ block.super }}
+    <link rel="stylesheet" href="{% static 'aamazon/market.css' %}">
+{% endblock %}
+{% block extra_javascript %}
+    {{ block.super }}
+    <script defer src="{% static 'aamazon/market.js' %}"></script>
+{% endblock %}
+{% block content %}
+<div class="aamazon">
+    <div class="d-flex align-items-center flex-wrap gap-3 justify-content-between mb-3">
+        <h1 class="h2 m-0 fw-bold"><i class="fa-solid fa-store me-2" aria-hidden="true"></i>AAmazon</h1>
+        {% if items != None %}
+            <div class="market-actions d-flex gap-2">
+                <a class="btn btn-outline-primary" href="{% url 'aamazon:import' %}"><i class="fa-solid fa-truck-fast me-2"></i>Request import</a>
+                {% if perms.aamazon.sell %}
+                    <a class="btn btn-primary" href="{% url 'aamazon:new' %}"><i class="fa-solid fa-plus me-2"></i>New listing</a>
+                {% endif %}
+            </div>
+        {% endif %}
+    </div>
+    <nav class="market-nav mb-4" aria-label="AAmazon">
+        <a {% if section == "market" %}aria-current="page"{% endif %} href="{% url 'aamazon:market' %}">Marketplace</a>
+        <a {% if section == "orders" %}aria-current="page"{% endif %} href="{% url 'aamazon:orders' %}">My orders</a>
+        {% if perms.aamazon.sell %}
+            <a {% if section == "listings" %}aria-current="page"{% endif %} href="{% url 'aamazon:listings' %}">My listings</a>
+        {% endif %}
+        {% if perms.aamazon.import_goods %}
+            <a {% if section == "desk" %}aria-current="page"{% endif %} href="{% url 'aamazon:desk' %}">Import desk{% if import_count %} <span class="badge rounded-pill text-bg-primary ms-1">{{ import_count }}</span>{% endif %}</a>
+        {% endif %}
+        {% if fulfiller %}
+            <a {% if section == "sources" %}aria-current="page"{% endif %} href="{% url 'aamazon:sources' %}">Contract sync</a>
+        {% endif %}
+    </nav>
+    {% block market_content %}{% endblock %}
+</div>
+{% endblock %}

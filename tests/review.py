@@ -1,0 +1,267 @@
+"""Run explicitly with pytest tests/review.py. Uses an isolated AA test site and demo pilots."""
+
+import os
+from pathlib import Path
+from urllib.parse import urlparse
+
+import pytest
+from django.contrib.staticfiles import finders
+from django.test import Client
+from playwright.sync_api import sync_playwright
+
+from aamazon import contracts, orders
+from aamazon.models import Listing, order_reference
+
+from .helpers import contract_for, path, pilot, token_for
+
+SCREENSHOTS = Path("docs/screenshots")
+MOBILE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
+ROLES = ("basic_access", "sell", "import_goods")
+
+
+def demo():
+    main = pilot("Iris Vale", 90000102, *ROLES)
+    rhea = pilot("Rhea Kestrel", 90000103, *ROLES)
+    orin = pilot("Orin Kale", 90000104, *ROLES)
+    mara = pilot("Mara Voss", 90000105, *ROLES)
+    fit = """[Scimitar, Shield logistics]
+Damage Control II
+Power Diagnostic System II
+Capacitor Power Relay II
+Capacitor Power Relay II
+
+10MN Afterburner II
+Large Shield Extender II
+Multispectrum Shield Hardener II
+Cap Recharger II
+Cap Recharger II
+
+Large Remote Shield Booster II x4"""
+    goods = [
+        (rhea, "Scimitar · Shield logistics", "ship", "Jita IV – Moon 4", 235000000, 6),
+        (orin, "Damage Control II · 10 pack", "module", "Amarr VIII", 8500000, 2),
+        (mara, "Jump freighter delivery", "service", "Jita to 1DQ1-A", 1250000000, 48),
+        (rhea, "Muninn · Fleet fit", "ship", "1DQ1-A", 295000000, 12),
+        (orin, "Caldari Fuel Blocks · 10,000", "other", "Jita IV – Moon 4", 184000000, 24),
+        (mara, "Multispectrum Shield Hardener II", "module", "Perimeter", 2450000, 3),
+        (rhea, "Paladin · Incursion fit", "ship", "Amarr VIII", 3650000000, 72),
+        (orin, "Blueprint research", "service", "Perimeter", 45000000, 96),
+    ]
+    listed = []
+    for user, title, kind, location, price, hours in reversed(goods):
+        listed.insert(
+            0,
+            Listing.objects.create(
+                seller=user,
+                title=title,
+                category=kind,
+                location=location,
+                price=price,
+                delivery_hours=hours,
+                description=fit if "Scimitar" in title else "Ready for collection.",
+            ),
+        )
+    source = contracts.register_source(rhea, token_for(rhea), False)
+    contracts.register_source(main, token_for(main), False)
+    contracts.register_source(main, token_for(main, corporate=True), True)
+
+    def purchase(user, item=None):
+        return orders.place_order(
+            user,
+            dict(
+                recipient=user.profile.main_character,
+                ticket=order_reference(),
+                quantity=1,
+                note="",
+                title="Doctrine resupply",
+                location="1DQ1-A",
+                items="Damage Control II    10\nScourge Fury Heavy Missile    5000\nNanite Repair Paste    200",
+            ),
+            item,
+        )
+
+    complete = purchase(main, listed[1])
+    orders.change_order(main, complete.pk, complete.revision, "confirm")
+    sent = purchase(main, listed[3])
+    contracts.apply_contract(source, sent.pk, contract_for(source, sent))
+    purchase(main, listed[2])
+    request = purchase(main)
+    orders.change_order(
+        orin, request.pk, request.revision, "quote", dict(price=156000000, delivery_hours=24)
+    )
+    open_request = purchase(mara)
+    return main, rhea, listed[0], open_request, request, sent
+
+
+def session(pilot):
+    client = Client()
+    client.force_login(pilot)
+    return client.cookies["sessionid"].value
+
+
+def route_assets(route, origin, logo):
+    url = route.request.url
+    host = urlparse(url).hostname
+    if url.startswith(origin + "/"):
+        return route.continue_()
+    if host == "images.evetech.net":
+        # No real player images for fictional characters.
+        return route.fulfill(path=logo[0 if "characters" in url else 1], content_type="image/png")
+    if host == "cdnjs.cloudflare.com":
+        name = Path(url).name
+        if name == "bootstrap.min.css":
+            name = Path(url).parent.name + ".css"
+        asset = Path(".review/assets") / name
+        if asset.is_file():
+            return route.fulfill(path=asset, headers={"Access-Control-Allow-Origin": "*"})
+        return route.continue_()
+    if host in ("fonts.googleapis.com", "fonts.gstatic.com"):
+        return route.continue_()
+    return route.abort()
+
+
+@pytest.mark.parametrize("theme", ["flatly", "darkly"])
+@pytest.mark.parametrize(("width", "height"), [(1440, 940), (390, 844), (1024, 840)])
+def test_market_theme(live_server, settings, theme, width, height):
+    settings.DEFAULT_THEME = f"allianceauth.theme.{theme}.auth_hooks.{theme.title()}ThemeHook"
+    screenshots = SCREENSHOTS / "darkly" if theme == "darkly" else SCREENSHOTS
+    main, seller, listing, open_request, request, sent = demo()
+    iris, rhea = session(main), session(seller)
+    logo = [finders.find(f"allianceauth/icons/favicon-{px}x{px}.png") for px in (96, 32)]
+    screenshots.mkdir(exist_ok=True, parents=True)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        mobile = width < 600
+        errors = []
+
+        def login(key):
+            # Keep each participant in a separate session, including any in-flight AA requests.
+            context = browser.new_context(
+                viewport={"width": width, "height": height}, user_agent=MOBILE if mobile else None
+            )
+            context.route("**/*", lambda route: route_assets(route, live_server.url, logo))
+            context.add_cookies([{"name": "sessionid", "value": key, "url": live_server.url}])
+            tab = context.new_page()
+            tab.set_default_timeout(7000)
+            tab.on("pageerror", lambda exc: errors.append(str(exc)))
+            tab.on("dialog", lambda dialog: dialog.accept())
+            return tab
+
+        buyer_page = page = login(iris)
+
+        def visit(route, *args):
+            response = page.goto(live_server.url + path(route, *args))
+            assert response.status == 200
+            page.wait_for_selector(".aamazon")
+
+        def capture(name):
+            page.wait_for_load_state("load")
+            page.evaluate("document.fonts.ready")
+            assert page.locator("html").get_attribute("data-theme") == theme
+            assert (
+                page.evaluate(
+                    "getComputedStyle(document.documentElement).getPropertyValue('--bs-primary').trim()"
+                )
+                == {"flatly": "#2c3e50", "darkly": "#375a7f"}[theme]
+            )
+            assert page.evaluate("document.fonts.check('900 16px \"Font Awesome 6 Free\"')")
+            low_contrast = page.evaluate("""
+                () => {
+                    function luminance(rgb) {
+                        const [r,g,b] = rgb.match(/\\d+/g).slice(0,3).map(n => n/255)
+                            .map(c => c <= .04045 ? c/12.92 : ((c+.055)/1.055)**2.4);
+                        return r*.2126 + g*.7152 + b*.0722;
+                    }
+                    const targets = '.market-results th, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary';
+                    return [...document.querySelectorAll(targets)].filter(el => {
+                        let parent = el;
+                        while (parent && getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)') {
+                            parent = parent.parentElement;
+                        }
+                        const bg = luminance(getComputedStyle(parent).backgroundColor);
+                        const fg = luminance(getComputedStyle(el).color);
+                        return (Math.max(bg,fg)+.05)/(Math.min(bg,fg)+.05) < 4.5;
+                    }).map(el => el.className || el.tagName);
+                }
+            """)
+            assert not low_contrast, (name, low_contrast)
+            if name in ("market", "orders", "desk") and width < 1100:
+                # Check that table column sizing did not carry over to stacked rows.
+                cell = page.locator(".market-results tbody td:first-child").first
+                assert cell.evaluate("el => el.clientWidth > el.parentElement.clientWidth * 0.8")
+            assert not page.evaluate(
+                """() => [...document.querySelectorAll('body,main,.nav-padding,.aamazon,.market-results,.market-panel')].filter(e => e.clientWidth > 0 && e.scrollWidth > e.clientWidth+1).map(e => e.className)"""
+            ), name
+            if width != 1024:
+                # AA scrolls the content column independently. Capture all fields in long forms.
+                page.evaluate("""() => {
+                    document.activeElement.blur();
+                    document.querySelectorAll('textarea,.nav-padding').forEach(el => el.scrollTop = 0);
+                }""")
+                if not mobile or name not in ("market", "orders"):
+                    content = page.locator(".aamazon").evaluate("el => el.offsetHeight")
+                    page.set_viewport_size({"width": width, "height": max(height, content + 105)})
+                page.screenshot(path=screenshots / f"{name}{'-mobile' if mobile else ''}.png")
+                page.set_viewport_size({"width": width, "height": height})
+
+        visit("market")
+        capture("market")
+        visit("new")
+        page.locator("#id_title").fill("Scimitar · Shield logistics")
+        page.locator("#id_location").fill("Jita IV – Moon 4")
+        page.locator("#id_description").fill(listing.description)
+        page.locator("#id_amount").fill("235")
+        page.locator("#id_duration").fill("6")
+        assert "235,000,000 ISK" in page.locator("[data-price-preview]").inner_text()
+        capture("listing")
+        page.get_by_role("button", name="Publish listing").click()
+        page.get_by_text("Listing published.", exact=False).wait_for()
+        visit("listings")
+        capture("listings")
+        page.get_by_role("button", name="Pause").click()
+        page.get_by_role("button", name="Publish").wait_for()
+        visit("checkout", listing.pk)
+        page.locator("#id_quantity").fill("2")
+        assert "470 M ISK" in page.locator("[data-unit-price]").inner_text()
+        capture("checkout")
+        page.get_by_role("button", name="Place order").click()
+        page.get_by_text("Order placed.", exact=False).first.wait_for()
+        url = page.url
+        visit("orders")
+        capture("orders")
+        visit("order", sent.pk)
+        capture("sent")
+        visit("import")
+        page.locator("#id_title").fill("Fleet resupply")
+        page.locator("#id_items").fill(open_request.description)
+        page.locator("#id_location").fill("1DQ1-A")
+        capture("import")
+        page.get_by_role("button", name="Request import").click()
+        page.get_by_text("Waiting for an importer").wait_for()
+        visit("desk")
+        capture("desk")
+        visit("order", open_request.pk)
+        page.locator("#id_amount").fill("156")
+        page.locator("#id_duration").fill("1")
+        page.locator("#id_unit").select_option("days")
+        capture("quote")
+        page.get_by_role("button", name="Send quote").click()
+        page.get_by_role("button", name="Retract quote").wait_for()
+        visit("order", request.pk)
+        capture("accept")
+        page.get_by_role("button", name="Accept quote").click()
+        page.get_by_text("Withdrawal available", exact=False).wait_for()
+        visit("sources")
+        capture("sources")
+        page = login(rhea)
+        page.goto(url)
+        capture("delivery")
+        page.get_by_role("button", name="Request buyer confirmation").click()
+        page.get_by_text("Waiting for the buyer", exact=False).wait_for()
+        page = buyer_page
+        page.goto(url)
+        capture("receipt")
+        page.get_by_role("button", name="Confirm receipt").click()
+        page.get_by_text("Buyer confirmed receipt manually.", exact=True).wait_for()
+        assert not errors, errors
+        browser.close()

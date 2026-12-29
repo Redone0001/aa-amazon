@@ -1,0 +1,130 @@
+{% extends "aamazon/base.html" %}
+{% load aamazon tz %}
+{% block market_content %}
+<div class="d-flex gap-3 flex-wrap align-items-center mb-3">
+    <h2 class="h4 fw-bold m-0">{{ order.reference }}</h2>
+    {% include "aamazon/status.html" %}
+</div>
+<div class="market-split">
+    <div class="order-summary">
+        <section class="market-panel">
+            {% include "aamazon/product.html" with item=order %}
+            <dl class="facts mt-4">
+                <dt>Recipient</dt><dd>{{ order.recipient_name }}</dd>
+                <dt>{% if order.is_import %}Importer{% else %}Seller{% endif %}</dt><dd>{{ order.seller_name|default:"Unassigned" }}</dd>
+                <dt>Location</dt><dd>{{ order.location }}</dd>
+                {% if order.unit_price %}
+                    {% if order.quantity > 1 %}
+                        <dt>Unit price</dt><dd>{{ order.unit_price|exact_isk }} × {{ order.quantity }}</dd>
+                    {% endif %}
+                    <dt>Total</dt><dd class="fw-bold">{{ order.total|exact_isk }}</dd>
+                    <dt>Estimated delivery</dt><dd>{{ order.delivery_hours|duration }}</dd>
+                {% endif %}
+                {% if order.due_at %}
+                    <dt>Due</dt><dd>{{ order.due_at|utc|date:"j M Y, H:i" }} UTC</dd>
+                {% endif %}
+                {% if order.contract_id %}
+                    <dt>Contract ID</dt><dd>{{ order.contract_id }}</dd>
+                {% endif %}
+            </dl>
+            {% if order.janice_url %}
+                <a class="btn btn-outline-primary mt-3" href="{{ order.janice_url }}" target="_blank" rel="noopener noreferrer">Open Janice appraisal <i class="fa-solid fa-arrow-up-right-from-square ms-1"></i></a>
+            {% endif %}
+            {% if order.description %}
+                <h3 class="h6 fw-bold mt-4">{% if order.is_import %}Requested items{% else %}Description{% endif %}</h3>
+                <pre class="item-list">{{ order.description }}</pre>
+            {% endif %}
+            {% if order.note %}
+                <h3 class="h6 fw-bold mt-4">Buyer’s note</h3>
+                <p class="mb-0">{{ order.note|linebreaksbr }}</p>
+            {% endif %}
+        </section>
+        {% if not quoting %}
+        <section class="market-panel order-history mt-3">
+            <h3 class="h5 fw-bold">Order history</h3>
+            {% for event in order.events.all %}
+                <div class="history-entry">
+                    <div>{{ event.message }}</div>
+                    <div class="small text-body-secondary">{{ event.actor }} · {{ event.created_at|utc|date:"j M Y, H:i" }} UTC</div>
+                </div>
+            {% endfor %}
+        </section>
+        {% endif %}
+    </div>
+    <section class="market-panel">
+        <form action="{% url 'aamazon:update' order.pk %}" method="post">
+            {% csrf_token %}<input type="hidden" name="revision" value="{{ order.revision }}">
+            {% if quoting %}
+                <h3 class="h5 fw-bold mb-3">Quote this import</h3>
+                {% include "aamazon/terms.html" with price_label="Total including import fees" %}
+                <p class="small text-body-secondary">Wait for the buyer to accept before importing. The delivery estimate starts at acceptance.</p>
+                <button class="btn btn-primary" type="submit" name="action" value="quote">Send quote</button>
+            {% elif order.status == "requested" %}
+                <h3 class="h5 fw-bold">Waiting for an importer</h3>
+                <p class="mb-0">You’ll receive an AA notification when an importer sends a quote.</p>
+            {% elif order.status == "quoted" %}
+                <h3 class="h5 fw-bold mb-3">Import quote</h3>
+                <p class="fs-4 fw-bold mb-1">{{ order.total|isk }}</p>
+                <p>Delivery in {{ order.delivery_hours|duration }} from acceptance.</p>
+                {% if buyer %}
+                    <p class="small text-body-secondary">After accepting, you can withdraw an unfulfilled order {{ policy.withdrawal_grace_hours|duration }} after the delivery estimate.</p>
+                    <div class="d-flex gap-2 flex-wrap">
+                        <button class="btn btn-primary" name="action" value="accept">Accept quote</button>
+                        <button class="btn btn-outline-secondary" name="action" value="release">Decline quote</button>
+                    </div>
+                {% else %}
+                    <p>Wait for the buyer to accept before importing.</p>
+                    <button class="btn btn-outline-secondary" name="action" value="release">Retract quote</button>
+                {% endif %}
+            {% elif order.is_live %}
+                {% if order.status == "sent" %}
+                    <h3 class="h5 fw-bold">Contract sent</h3>
+                    <p>ESI matched a contract for this order. Check the contents and price in EVE before accepting.</p>
+                    <p class="small text-body-secondary">Expires {{ order.contract_expiry|utc|date:"j M Y, H:i" }} UTC</p>
+                {% elif seller %}
+                    <h3 class="h5 fw-bold">Send an item exchange</h3>
+                    <p>Assign a private contract to <strong>{{ order.recipient_name }}</strong> for <strong>{{ order.total|exact_isk }}</strong>. Use this exact title.</p>
+                    <div class="copy-reference mb-3 d-flex align-items-center justify-content-between gap-2">
+                        <strong>{{ order.reference }}</strong>
+                        <button class="btn btn-sm btn-outline-primary" type="button" data-copy="{{ order.reference }}">Copy</button>
+                    </div>
+                    {% if fulfiller %}
+                        <p class="small">{% if connected %}Use a character or corporation linked in{% else %}Connect your character or corporation for automatic checks in{% endif %} <a href="{% url 'aamazon:sources' %}">Contract sync</a>.</p>
+                    {% endif %}
+                    <div class="border-top pt-3">
+                        <h3 class="h6 fw-bold">Direct trade or service</h3>
+                        {% if order.confirmation_requested %}
+                            <p>Waiting for the buyer to confirm receipt.</p>
+                        {% else %}
+                            <button class="btn btn-outline-primary" name="action" value="request_confirmation">Request buyer confirmation</button>
+                        {% endif %}
+                    </div>
+                    <button class="btn btn-link text-danger mt-3 p-0" name="action" value="decline" data-confirm="Decline this order? This closes it for both parties.">Decline order</button>
+                {% else %}
+                    <h3 class="h5 fw-bold">Waiting for delivery</h3>
+                    <p>{% if order.confirmation_requested %}The seller has asked you to confirm a direct trade.{% else %}Look for a contract assigned to {{ order.recipient_name }} or arrange a direct trade with {{ order.seller_name }}.{% endif %}</p>
+                {% endif %}
+                {% if buyer %}
+                    <button class="btn btn-primary" name="action" value="confirm" data-confirm="Have you received everything? This permanently completes the order.">Confirm receipt</button>
+                    <p class="small text-body-secondary mt-2 mb-0">Only confirm once you have received all goods or services.</p>
+                {% endif %}
+            {% else %}
+                <h3 class="h5 fw-bold">{{ order.get_status_display }}</h3>
+                {% if order.completed_at %}<p>Received {{ order.completed_at|utc|date:"j M Y, H:i" }} UTC</p>{% endif %}
+                <a href="{% url 'aamazon:orders' %}">Back to my orders</a>
+            {% endif %}
+            {% if buyer %}
+                {% if order.can_withdraw %}
+                    <div class="mt-3 pt-3 border-top">
+                        <button class="btn btn-outline-danger" name="action" value="withdraw" data-confirm="Withdraw this order? This cannot be undone.">Withdraw {% if order.committed_at %}order{% else %}request{% endif %}</button>
+                    </div>
+                {% elif order.is_live %}
+                    <p class="small text-body-secondary border-top pt-3 mt-3 mb-0"><i class="fa-solid fa-lock me-1"></i>
+                        {% if order.status == "sent" %}Withdrawal is locked while a contract is outstanding.{% else %}Withdrawal available from {{ order.withdraw_at|utc|date:"j M Y, H:i:s" }} UTC if still unfulfilled.{% endif %}
+                    </p>
+                {% endif %}
+            {% endif %}
+        </form>
+    </section>
+</div>
+{% endblock %}

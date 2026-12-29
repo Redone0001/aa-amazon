@@ -1,0 +1,193 @@
+"""Message text and presentation are frozen at the time of the order event."""
+
+import re
+from enum import Enum
+from urllib.parse import urlsplit
+
+from django.conf import settings
+from django.urls import reverse
+
+from .templatetags.aamazon import duration, exact_isk, isk
+
+BLUE = 0x4285DE
+TEAL = 0x16A085
+PURPLE = 0x9463DA
+AMBER = 0xE89C32
+RED = 0xD95656
+
+
+class Notice(Enum):
+    def __init__(self, title, color, buyer, seller):
+        self.title = title
+        self.color = color
+        self.buyer = buyer
+        self.seller = seller
+
+    PLACED = (
+        "Order placed",
+        BLUE,
+        "Your order is with the seller. Watch for a private contract or arrange a direct trade.",
+        "Deliver to the character below. Use the reference as the full contract title, or arrange a direct trade.",
+    )
+    REQUESTED = (
+        "Import requested",
+        PURPLE,
+        "Your request is on the import desk. You can withdraw it until you accept a quote.",
+        None,
+    )
+    QUOTED = (
+        "Import quote ready",
+        PURPLE,
+        "Review the total and delivery time. The delivery clock starts when you accept.",
+        "Your quote is with the buyer. Wait for acceptance before importing.",
+    )
+    ACCEPTED = (
+        "Import quote accepted",
+        TEAL,
+        "Your importer can now source the goods. The delivery deadline is set.",
+        "The buyer accepted your quote. You can now import the goods.",
+    )
+    QUOTE_DECLINED = (
+        "Import quote declined",
+        AMBER,
+        "Your request is back on the import desk for another quote.",
+        "The buyer declined your quote. The request has returned to the import desk.",
+    )
+    RETRACTED = (
+        "Import quote retracted",
+        AMBER,
+        "The importer withdrew the quote. Your request is open to other importers.",
+        "Your quote has been withdrawn. No delivery is due.",
+    )
+    CONTRACT = (
+        "Contract sent",
+        BLUE,
+        "Check the contents, price and pickup location in EVE before accepting the contract.",
+        "ESI matched your contract. The order stays open until the buyer accepts or confirms receipt.",
+    )
+    REOPENED = (
+        "Order reopened",
+        AMBER,
+        "The contract is no longer available. Your original delivery deadline still applies.",
+        "The previous contract is no longer available. Issue a replacement or arrange a direct trade.",
+    )
+    CONFIRMATION = (
+        "Receipt confirmation requested",
+        AMBER,
+        "Your seller reported a direct trade. Confirm receipt only after you have everything.",
+        "The buyer has been asked to confirm receipt. Your order is still open.",
+    )
+    CONFIRMED = (
+        "Delivery confirmed",
+        TEAL,
+        "You confirmed receipt. This order is complete.",
+        "The buyer confirmed receipt. This order is complete.",
+    )
+    COMPLETED = (
+        "Contract completed",
+        TEAL,
+        "ESI confirmed that your character accepted the contract. This order is complete.",
+        "ESI confirmed that the buyer accepted the contract. This order is complete.",
+    )
+    WITHDRAWN = (
+        "Order withdrawn",
+        RED,
+        "You withdrew this order. No delivery is due.",
+        "The buyer withdrew this order. No delivery is due.",
+    )
+    DECLINED = (
+        "Order declined",
+        RED,
+        "The seller declined this order. You can place another order from the marketplace.",
+        "You declined this order. No delivery is due.",
+    )
+
+
+def plain(value):
+    """Keep member-supplied names and locations from becoming links, mentions or formatting."""
+    text = " ".join(value.split())
+    text = re.sub(r"[\u202a-\u202e\u2066-\u2069]", "", text)
+    text = re.sub(r"(?i)(https?|ftp)(?=://)|(?:www|discord)(?=\.)", lambda m: m[0] + "\u200b", text)
+    return re.sub(r"([\\`*_~|\[\]<>@])", r"\\\1", text) or "—"
+
+
+def absolute_url(path):
+    base = (getattr(settings, "SITE_URL", "") or "").rstrip("/")
+    try:
+        parts = urlsplit(base)
+        if (
+            parts.scheme in ("https", "http")
+            and parts.hostname
+            and parts.username is None
+            and not any(c.isspace() for c in base)
+            and not parts.query
+            and not parts.fragment
+            and len(base + path) <= 512
+        ):
+            return base + path
+    except ValueError:
+        pass
+    return ""
+
+
+def message_payload(event, kind, *, buyer):
+    order = event.order
+    released = not buyer and kind in (Notice.QUOTE_DECLINED, Notice.RETRACTED)
+    item = plain(order.title)
+    if order.quantity > 1:
+        item += f" × {order.quantity:,}"
+    fields = []
+
+    def field(name, value, inline=True):
+        fields.append({"name": name, "value": value, "inline": inline})
+
+    if order.total is not None:
+        total = exact_isk(order.total)
+        compact = isk(order.total)
+        field("Total", f"**{compact}**" + (f"\n{total}" if compact != total else ""))
+    if not released:
+        if buyer and order.seller_name:
+            field("Importer" if order.is_import else "Seller", plain(order.seller_name))
+        field("Recipient" if buyer else "Deliver to", plain(order.recipient_name))
+        field("Location", plain(order.location), False)
+
+    if kind is Notice.QUOTED:
+        field("Delivery after acceptance", duration(order.delivery_hours))
+    elif kind is Notice.CONTRACT:
+        field("Expires", f"<t:{int(order.contract_expiry.timestamp())}:f>")
+    elif order.is_live:
+        due = int(order.due_at.timestamp())
+        field("Delivery due", f"<t:{due}:f>\n<t:{due}:R>")
+    elif order.completed_at:
+        field("Completed", f"<t:{int(order.completed_at.timestamp())}:f>")
+    if order.contract_id:
+        field("Contract ID", f"`{order.contract_id}`")
+    field("Order reference", f"`{order.reference}`")
+
+    side = "Purchase" if buyer else ("Import" if order.is_import else "Sale")
+    embed = {
+        "author": {"name": f"AAmazon  ·  {side}"},
+        "title": kind.title,
+        "description": f"**{item}**\n{kind.buyer if buyer else kind.seller}",
+        "color": kind.color,
+        "fields": fields,
+        "footer": {"text": plain(settings.SITE_NAME)[:100] or "Alliance Auth"},
+        "timestamp": event.created_at.isoformat(),
+    }
+    payload = {"embeds": [embed], "allowed_mentions": {"parse": []}}
+    if released:
+        path, label = reverse("aamazon:desk"), "Open import desk"
+    else:
+        path, label = reverse("aamazon:order", args=[order.pk]), "View order"
+        if buyer and kind == Notice.QUOTED:
+            label = "Review quote"
+        elif kind == Notice.CONFIRMATION and buyer:
+            label = "Review delivery"
+        elif kind == Notice.REQUESTED:
+            label = "View request"
+    if url := absolute_url(path):
+        embed["url"] = url
+        payload["components"] = [
+            {"type": 1, "components": [{"type": 2, "style": 5, "label": label, "url": url}]}
+        ]
+    return payload

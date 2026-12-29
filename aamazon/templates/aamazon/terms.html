@@ -1,0 +1,16 @@
+{% load django_bootstrap5 %}
+<div class="mb-3">
+    <label class="form-label" for="{{ form.amount.id_for_label }}">{{ price_label }}</label>
+    <div class="term-fields">
+        {% bootstrap_field form.amount show_label="skip" wrapper_class="" %}
+        {% bootstrap_field form.scale show_label=False wrapper_class="" %}
+    </div>
+    <output class="form-text d-block" data-price-preview aria-live="polite"></output>
+</div>
+<div class="mb-3">
+    <label class="form-label" for="{{ form.duration.id_for_label }}">Estimated delivery</label>
+    <div class="term-fields">
+        {% bootstrap_field form.duration show_label="skip" wrapper_class="" %}
+        {% bootstrap_field form.unit show_label=False wrapper_class="" %}
+    </div>
+</div>

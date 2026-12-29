@@ -1,0 +1,47 @@
+* { box-sizing: border-box }
+body { font: 16px/1.5 system-ui, sans-serif; color: #233446; background: #f3f6f8; margin: 0 }
+main { max-width: 1840px; margin: auto; padding: 1.3rem clamp(1rem, 3vw, 3.5rem) 2rem }
+header, nav, .step { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem }
+header { justify-content: space-between; gap: 1.2rem }
+h1 { margin: 0; font-size: 1.65rem; letter-spacing: -.025em }
+button, select, #theme { font: inherit; color: inherit; padding: .55rem .85rem; background: white; border: 1px solid #c9d4db; border-radius: .4rem; cursor: pointer }
+select { font-weight: 600 }
+button[aria-pressed=true], button:hover { color: white; background: #2c3e50; border-color: #2c3e50 }
+button:focus-visible, select:focus-visible, a:focus-visible { outline: 3px solid #178471; outline-offset: 3px }
+small, footer { font-size: .86rem; color: #536478 }
+.step { padding: 1.1rem 0 1.25rem }
+p { margin: 0; flex: 1 1 18rem }
+#position { text-align: center; font-variant-numeric: tabular-nums; min-width: 4rem }
+#panes { display: grid; align-items: start; gap: 1.4rem; justify-content: center; grid-template-columns: minmax(0,1440px) minmax(240px, 23%) }
+#panes.desktop { grid-template-columns: minmax(0,1440px) }
+#panes.mobile { grid-template-columns: minmax(0,390px) }
+#panes.desktop .phone, #panes.mobile .wide { display: none }
+img { width: 100%; display: block; border-radius: .5rem; box-shadow: 0 3px 14px #2c3e5018 }
+footer { margin-top: 1.5rem }
+footer a { color: #166453 }
+@media (max-width: 840px) {
+    #panes { grid-template-columns: minmax(0,1fr) }
+    .phone { width: min(390px, 100%); margin: auto }
+    .step p { flex-basis: 100% }
+    nav { width: 100% }
+    select { flex-basis: 100% }
+    nav button { flex: 1 }
+    #theme { margin-left:auto }
+}
+
+#theme { text-decoration: none; font-size: .9rem; font-weight: 600 }
+#theme:hover { border-color: #178471 }
+[data-theme=darkly] { color-scheme: dark }
+[data-theme=darkly] body { background: #16191d; color: #f2f5f8 }
+[data-theme=darkly] :is(button,select,#theme) { background: #272d34; border-color: #48535f }
+[data-theme=darkly] :is(button[aria-pressed=true], button:hover) { background: #375a7f; border-color: #6488ae }
+[data-theme=darkly] :is(small,footer) { color: #b6c1ce }
+[data-theme=darkly] footer a { color: #72dfc4 }
+[data-theme=darkly] #theme:hover { border-color: #72dfc4 }
+[data-theme=darkly] img { box-shadow: 0 0 0 1px #ffffff16 }
+@media (max-width: 470px) {
+    header { gap: .75rem }
+    nav { gap: .4rem }
+    nav button { padding: .5rem .3rem }
+    #theme { font-size: .83rem; padding: .45rem .7rem }
+}

@@ -1,0 +1,325 @@
+from allianceauth.authentication.decorators import permissions_required
+from allianceauth.impersonate.decorators import not_while_impersonating
+from django.contrib import messages
+from django.contrib.auth.decorators import permission_required
+from django.core.cache import cache
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.paginator import Paginator
+from django.db import transaction
+from django.db.models import Q
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_POST
+from esi.decorators import token_required
+from kombu.exceptions import OperationalError
+
+from . import contracts, orders
+from .forms import ImportForm, ListingForm, PurchaseForm, TermsForm
+from .models import Category, ContractSource, Listing, MarketSettings, Order, Status
+from .tasks import check_source
+
+access = permission_required("aamazon.basic_access", raise_exception=True)
+seller_only = permission_required(("aamazon.basic_access", "aamazon.sell"), raise_exception=True)
+fulfiller = permissions_required(("aamazon.sell", "aamazon.import_goods"), raise_exception=True)
+
+
+def page(request, template, title, section, **context):
+    if request.user.has_perm("aamazon.import_goods"):
+        context["import_count"] = unquoted(request.user).count()
+    return render(
+        request,
+        f"aamazon/{template}.html",
+        {
+            "title": title,
+            "section": section,
+            "fulfiller": orders.can_fulfill(request.user),
+            **context,
+        },
+    )
+
+
+def paginate(request, objects):
+    return Paginator(objects, 20).get_page(request.GET.get("page"))
+
+
+def unquoted(user):
+    return Order.objects.filter(status=Status.REQUESTED, buyer__is_active=True).exclude(buyer=user)
+
+
+def listings():
+    return Listing.objects.select_related("seller__profile__main_character")
+
+
+def available():
+    return listings().filter(
+        active=True, seller__is_active=True, seller__profile__main_character__isnull=False
+    )
+
+
+@access
+def market(request, manage=False):
+    if manage and not request.user.has_perm("aamazon.sell"):
+        raise PermissionDenied
+    items = listings().filter(seller=request.user) if manage else available()
+    query = request.GET.get("q", "").strip()[:120]
+    category = request.GET.get("category", "")
+    sort = request.GET.get("sort", "")
+    if query:
+        items = items.filter(
+            Q(title__icontains=query)
+            | Q(location__icontains=query)
+            | Q(seller__profile__main_character__character_name__icontains=query)
+        )
+    if category in Category.values:
+        items = items.filter(category=category)
+    if sort in ("price", "-price", "delivery_hours"):
+        items = items.order_by(sort, "-updated_at", "-pk")
+    return page(
+        request,
+        "market",
+        "My listings" if manage else "Marketplace",
+        "listings" if manage else "market",
+        items=paginate(request, items),
+        manage=manage,
+        q=query,
+        category=category,
+        sort=sort,
+        categories=Category.choices,
+    )
+
+
+@seller_only
+@not_while_impersonating
+@transaction.atomic
+def edit_listing(request, pk=None):
+    item = (
+        get_object_or_404(Listing.objects.select_for_update(), pk=pk, seller=request.user)
+        if pk is not None
+        else None
+    )
+    form = ListingForm(
+        request.POST if request.method == "POST" else None,
+        initial=ListingForm.initial_for(item) if item else {},
+    )
+    if form.is_valid():
+        if item:
+            try:
+                orders.check_revision(item, request.POST.get("revision"))
+            except ValidationError as exc:
+                messages.error(request, exc.message)
+                return redirect("aamazon:edit", pk)
+            item.revision += 1
+        else:
+            item = Listing(seller=request.user)
+        for field in ("title", "category", "description", "location", "price", "delivery_hours"):
+            setattr(item, field, form.cleaned_data[field])
+        item.save()
+        messages.success(request, "Listing updated." if pk else "Listing published.")
+        return redirect("aamazon:listings")
+    return page(
+        request,
+        "listing",
+        "Edit listing" if item else "New listing",
+        "listings",
+        form=form,
+        item=item,
+    )
+
+
+@seller_only
+@not_while_impersonating
+@require_POST
+@transaction.atomic
+def toggle_listing(request, pk):
+    item = get_object_or_404(Listing.objects.select_for_update(), pk=pk, seller=request.user)
+    try:
+        orders.check_revision(item, request.POST.get("revision"))
+    except ValidationError as exc:
+        messages.error(request, exc.message)
+    else:
+        item.active = not item.active
+        item.revision += 1
+        item.save()
+        messages.success(
+            request,
+            "Listing published."
+            if item.active
+            else "Listing paused. Existing orders are unchanged.",
+        )
+    return redirect("aamazon:listings")
+
+
+@access
+@not_while_impersonating
+def checkout(request, pk=None):
+    item = get_object_or_404(available(), pk=pk) if pk is not None else None
+    if item and item.seller_id == request.user.pk:
+        raise PermissionDenied
+    form_class = PurchaseForm if item else ImportForm
+    form = form_class(
+        request.POST if request.method == "POST" else None, user=request.user, listing=item
+    )
+    if form.is_valid():
+        try:
+            order = orders.place_order(request.user, form.cleaned_data, item)
+        except ValidationError as exc:
+            form.add_error(None, exc)
+        else:
+            messages.success(
+                request, "Order placed." if item else "Request sent to the import desk."
+            )
+            return redirect("aamazon:order", order.pk)
+    return page(
+        request,
+        "checkout",
+        "Place order" if item else "Request import",
+        "market" if item else "orders",
+        item=item,
+        form=form,
+        policy=MarketSettings.get_solo(),
+    )
+
+
+@access
+def order_list(request, desk=False):
+    user = request.user
+    role = request.GET.get("role", "")
+    status = request.GET.get("status", "")
+    query = request.GET.get("q", "").strip()[:120]
+    if desk:
+        if not user.has_perm("aamazon.import_goods"):
+            raise PermissionDenied
+        items = unquoted(user).order_by("created_at", "pk")
+    else:
+        items = Order.objects.filter(Q(buyer=user) | Q(seller=user))
+        if role == "buyer":
+            items = items.filter(buyer=user)
+        elif role == "seller":
+            items = items.filter(seller=user)
+        if status in Status.values:
+            items = items.filter(status=status)
+    if query:
+        items = items.filter(
+            Q(title__icontains=query)
+            | Q(reference__icontains=query)
+            | Q(recipient_name__icontains=query)
+            | Q(seller_name__icontains=query)
+            | Q(location__icontains=query)
+        )
+    return page(
+        request,
+        "orders",
+        "Import desk" if desk else "My orders",
+        "desk" if desk else "orders",
+        items=paginate(request, items),
+        desk=desk,
+        role=role,
+        status=status,
+        q=query,
+        statuses=Status.choices,
+    )
+
+
+@access
+def order_detail(request, pk, form=None):
+    order = get_object_or_404(orders.visible_orders(request.user), pk=pk)
+    buyer = order.buyer_id == request.user.pk
+    seller = order.seller_id == request.user.pk
+    quoting = not buyer and order.status == Status.REQUESTED
+    return page(
+        request,
+        "order",
+        order.reference,
+        "desk" if quoting else "orders",
+        order=order,
+        buyer=buyer,
+        seller=seller,
+        quoting=quoting,
+        form=form or TermsForm(),
+        connected=seller
+        and ContractSource.objects.filter(seller=request.user, token__isnull=False).exists(),
+        policy=MarketSettings.get_solo(),
+    )
+
+
+@access
+@not_while_impersonating
+@require_POST
+def update_order(request, pk):
+    action = request.POST.get("action")
+    terms = None
+    if action == "quote":
+        form = TermsForm(request.POST)
+        if not form.is_valid():
+            return order_detail(request, pk, form=form)
+        terms = form.cleaned_data
+    try:
+        orders.change_order(request.user, pk, request.POST.get("revision"), action, terms)
+    except ValidationError as exc:
+        messages.error(request, exc.message)
+    else:
+        messages.success(request, "Order updated.")
+        if action == "release":
+            return redirect("aamazon:orders")
+    return redirect("aamazon:order", pk)
+
+
+@access
+@fulfiller
+def sources(request):
+    return page(
+        request,
+        "sources",
+        "Contract sync",
+        "sources",
+        sources=ContractSource.objects.filter(seller=request.user),
+    )
+
+
+def connect(request, token, corporate):
+    contracts.register_source(request.user, token, corporate)
+    messages.success(request, "Source connected. Use Check now to verify ESI access.")
+    return redirect("aamazon:sources")
+
+
+@access
+@fulfiller
+@not_while_impersonating
+@token_required(scopes=[contracts.CHARACTER_SCOPE], new=True)
+def add_character(request, token):
+    return connect(request, token, False)
+
+
+@access
+@fulfiller
+@not_while_impersonating
+@token_required(scopes=[contracts.CORPORATION_SCOPE], new=True)
+def add_corporation(request, token):
+    return connect(request, token, True)
+
+
+@access
+@fulfiller
+@not_while_impersonating
+@require_POST
+def manage_source(request, pk):
+    source = get_object_or_404(ContractSource, seller=request.user, pk=pk)
+    if request.POST.get("action") == "disconnect":
+        source.delete()
+        messages.success(request, "Source disconnected from AAmazon.")
+    elif request.POST.get("action") == "check":
+        key = f"aamazon.check.{source.pk}"
+        if cache.add(key, 1, timeout=60):
+            try:
+                check_source.delay(source.pk)
+            except OperationalError:
+                cache.delete(key)
+                messages.error(
+                    request, "The task queue is unavailable. Try again in a few minutes."
+                )
+            else:
+                messages.info(request, "Check queued. Refresh in a moment to see the result.")
+        else:
+            messages.info(request, "A check was recently queued. Please wait a minute.")
+    else:
+        raise PermissionDenied
+    return redirect("aamazon:sources")

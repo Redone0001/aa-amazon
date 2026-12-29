@@ -1,0 +1,8 @@
+{% load aamazon %}
+<div class="d-flex align-items-center gap-3">
+    <span class="product-icon product-{{ item.category }}"><i class="fa-solid fa-{{ item.category|category_icon }}" aria-hidden="true"></i></span>
+    <div>
+        <div class="fw-bold">{{ item.title }}</div>
+        <div class="text-body-secondary small">{{ item.get_category_display }}{% if item.quantity > 1 %} × {{ item.quantity }}{% endif %}{% if items and item.reference %} · {{ item.reference }}{% endif %}</div>
+    </div>
+</div>

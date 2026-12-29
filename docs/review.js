@@ -1,0 +1,72 @@
+const screens = [
+    ["market", "Marketplace", "Find listings by item, seller or location. Compare unit prices and delivery times."],
+    ["listing", "New listing", "Enter a price in ISK, millions or billions. Check the exact amount before publishing."],
+    ["listings", "My listings", "Pause an offer or update its terms for future orders."],
+    ["checkout", "Place order", "Review the fit, choose an owned character and check the total for two ships."],
+    ["orders", "My orders", "Track purchases and sales, including quotes and contracts waiting for acceptance."],
+    ["sources", "Contract sync", "Authorize character or corporation contracts and check the status of each source."],
+    ["delivery", "Seller delivery", "Copy the order reference for a private contract or request direct trade confirmation."],
+    ["sent", "Contract sent", "An outstanding contract is visible to the buyer before the exchange completes."],
+    ["receipt", "Direct trade", "The buyer can confirm receipt. The order also shows when withdrawal becomes available."],
+    ["import", "Request import", "Share a Janice appraisal link or paste names and quantities for an importer."],
+    ["desk", "Import desk", "Importers see requests that still need a quote."],
+    ["quote", "Send quote", "The importer quotes the total price, including fees, and a delivery estimate."],
+    ["accept", "Review quote", "The buyer can accept, decline to seek another quote or withdraw the request."]
+];
+const dark = document.documentElement.dataset.theme === "darkly";
+const theme = dark ? "Darkly" : "Flatly";
+document.querySelector("main").innerHTML = `
+<header>
+    <div><h1>AAmazon</h1><small>Alliance Auth 5.7.1 · ${theme} theme</small></div>
+    <a id="theme">Switch to ${dark ? "Flatly" : "Darkly"}</a>
+    <nav aria-label="Screen review">
+        <select id="screen" aria-label="Screen"></select>
+        <button data-layout="desktop">Desktop</button>
+        <button data-layout="mobile">Phone</button>
+        <button data-layout="compare">Compare</button>
+    </nav>
+</header>
+<div class="step">
+    <p id="caption" aria-live="polite"></p>
+    <button id="prev" aria-label="Previous screen">←</button>
+    <span id="position"></span>
+    <button id="next" aria-label="Next screen">→</button>
+</div>
+<div id="panes">
+    <a class="wide" target="_blank" rel="noopener"><img alt="Desktop"></a>
+    <a class="phone" target="_blank" rel="noopener"><img alt="Phone"></a>
+</div>
+<footer>These screenshots use fictional pilots, AA icons in place of portraits and simulated contracts. Open any image at full size or use the arrow keys to browse. <a href="discord.html">Preview Discord DMs</a></footer>
+`;
+const select = document.querySelector("#screen");
+const layouts = document.querySelectorAll("[data-layout]");
+const panes = document.querySelector("#panes");
+screens.forEach(([key, title]) => select.add(new Option(title, key)));
+function render(index) {
+    select.selectedIndex = (index + screens.length) % screens.length;
+    const [key, title, caption] = screens[select.selectedIndex];
+    document.querySelector("#theme").href = (dark ? "review.html" : "darkly.html") + "#" + key;
+    document.querySelector("#caption").textContent = caption;
+    document.querySelector("#position").textContent = (select.selectedIndex + 1) + " / " + screens.length;
+    for (const link of panes.children) {
+        const mobile = link.classList.contains("phone");
+        const img = link.querySelector("img");
+        img.alt = theme + " · " + title + (mobile ? " on phone" : " on desktop");
+        img.src = link.href = "screenshots/" + (dark ? "darkly/" : "") + key + (mobile ? "-mobile" : "") + ".png";
+    }
+}
+function layout(name) {
+    panes.className = name;
+    layouts.forEach(btn => btn.setAttribute("aria-pressed", btn.dataset.layout === name));
+}
+layouts.forEach(btn => btn.onclick = () => layout(btn.dataset.layout));
+select.onchange = () => render(select.selectedIndex);
+document.querySelector("#prev").onclick = () => render(select.selectedIndex-1);
+document.querySelector("#next").onclick = () => render(select.selectedIndex+1);
+document.addEventListener("keydown", event => {
+    if (event.target === select) return;
+    if (event.key === "ArrowRight") render(select.selectedIndex+1);
+    if (event.key === "ArrowLeft") render(select.selectedIndex-1);
+});
+layout(innerWidth <= 600 ? "mobile" : "compare");
+render(Math.max(0, screens.findIndex(([key]) => key === location.hash.slice(1))));

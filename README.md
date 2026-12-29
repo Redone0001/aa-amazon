@@ -1,0 +1,154 @@
+# AAmazon
+
+An ordering module for Alliance Auth. Sellers offer fitted ships, modules, services and other goods. Buyers can also ask an importer to source a list of items. AAmazon tracks the agreement and delivery. ISK, items and contracts stay in EVE.
+
+[Darkly](docs/darkly-overview.png) · [Flatly](docs/flatly-overview.png) · [Desktop marketplace](docs/screenshots/market.png) · [Phone marketplace](docs/screenshots/market-mobile.png) · [Discord DMs](docs/discord-preview.png)
+
+![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
+
+Use the theme switch in either gallery to compare the same screen in Darkly and Flatly. Version 0.2.1 improves the contrast of headers, icons, status labels, buttons, ship fittings and contract references in Darkly. The styles are scoped to AAmazon. Upgrading from 0.2.0 only needs the normal package update, static file collection and process reload.
+
+## Install on Alliance Auth 5
+
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.2.1-py3-none-any.whl`.
+
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.2.1) directly, run
+
+```sh
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.2.1/aa_amazon-0.2.1-py3-none-any.whl
+```
+
+Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
+
+```python
+from celery.schedules import crontab
+
+INSTALLED_APPS += ["aamazon"]
+CELERYBEAT_SCHEDULE["aamazon-check-contracts"] = {
+    "task": "aamazon.tasks.check_contracts",
+    "schedule": crontab(minute="*/10"),
+    "apply_offset": True,
+}
+```
+
+For contract tracking, enable the relevant read scopes for AA's EVE SSO application. Each pilot authorizes the scope when connecting a source. The login scopes can stay as they are.
+
+- `esi-contracts.read_character_contracts.v1` for personal contracts
+- `esi-contracts.read_corporation_contracts.v1` for corporation contracts
+
+From the AA project directory run these commands, then reload the site's web processes, workers and Beat using the site's normal procedure.
+
+```sh
+python manage.py check
+python manage.py migrate
+python manage.py collectstatic --noinput
+```
+
+AA adds the **AAmazon** menu item and mounts the app at `/aamazon/`. Give users a main character and assign permissions via AA groups or states.
+
+| Permission | Access |
+| --- | --- |
+| `aamazon.basic_access` | Browse, purchase, request imports and view personal orders |
+| `aamazon.sell` | In addition to basic access, publish, edit and pause offers |
+| `aamazon.import_goods` | In addition to basic access, view the import desk and quote requests |
+
+Both seller roles can connect contract sources. Only grant the importer role to people who may see open requests, including their item lists, appraisal links, delivery locations and notes.
+
+## Discord Multiverse DMs
+
+Discord is optional and off by default. Existing AA notifications continue to alert the other party. [Compare the buyer and seller messages](docs/discord.html) or [view a sample](docs/discord-preview.png). The preview uses fictional orders and opens local Flatly examples.
+
+1. Use the site's existing Discord Multiverse installation (`aadiscordmultiverse`) and bot. The optional `python -m pip install '.[discord]'` installs the integration dependencies from this checkout. Configure Multiverse in AA first if the site does not already use it. AAmazon reuses its `DISCORD_BOT_TOKEN`. Set AA's `SITE_URL` to the public HTTPS address so message titles and buttons open the correct site.
+2. Add the following recovery task to the site's `settings/local.py`. The web process or ESI worker queues the first attempt as soon as the order transaction commits. Beat picks up retries, interrupted workers and missed queue submissions.
+
+   ```python
+   from celery.schedules import crontab
+
+   CELERYBEAT_SCHEDULE["aamazon-discord-recovery"] = {
+       "task": "aamazon.tasks.dispatch_pending_discord",
+       "schedule": crontab(minute="*"),
+   }
+   ```
+
+3. Run the normal migration and reload steps above, including the Celery workers and Beat. Upgrading from 0.1.0 adds migration `0002`. Earlier events stay in AA and do not generate retroactive DMs.
+4. In **Admin → AAmazon → Marketplace settings → Discord Multiverse server**, select the managed server whose accounts should receive DMs. The field only appears when Multiverse is installed. Select **Off** to stop sending.
+
+Both participants receive their own copy, including the person who took the action. Each embed gives the next step for that role. Totals include exact ISK, deadlines use Discord timestamps and order references are easy to copy. The links open AA pages where the usual sign-in, permissions and confirmation steps apply.
+
+| Event | DM recipients and destination |
+| --- | --- |
+| Listing ordered, declined or withdrawn | Buyer and seller, with a link to the order |
+| Import requested | Buyer only, with a link to the request. Importers find work on the import desk. |
+| Quote submitted or accepted | Buyer and importer. The buyer can open **Review quote** from the offer. |
+| Quote declined or retracted | Buyer gets the request link. The former importer gets the import desk link. |
+| Import withdrawn | Buyer and any assigned importer |
+| ESI detects a contract, completion or reopening | Buyer and seller, with the contract ID and expiry when relevant |
+| Direct trade reported or receipt confirmed | Buyer and seller. The buyer can open **Review delivery** before confirming in AA. |
+
+### Delivery and troubleshooting
+
+- Check **Admin → AAmazon → Discord deliveries** for the order reference, recipient, event, result and retry time. **Sent** means Discord accepted the message. **Skipped** indicates that access or account checks failed. **Failed** indicates a permanent error or exhausted retries. A blocked DM can fail independently of the other participant's message.
+- A user needs active AA access to AAmazon and the selected Multiverse server, with one unambiguous activated Discord account there. Workers recheck access and skip newly linked accounts for earlier events. They never fall back to another guild, a public channel or a username lookup.
+- Messages include the item title, receiving character and location when applicable. Notes, fitted ship details, pasted lists and Janice URLs remain on the AA page. The queue receives only a delivery ID. AAmazon clears the pending message body after a final result.
+- Workers preserve event order per participant and order. They retry connection failures, server errors and [Discord rate limits](https://docs.discord.com/developers/topics/rate-limits) up to five total attempts, respecting retry delays. A unique event and user pair, a worker lease and a stable [message nonce](https://docs.discord.com/developers/resources/message#create-message) reduce duplicate sends. Discord can still deliver a duplicate if an acknowledgement is lost and the retry falls outside its deduplication window.
+
+## Trading
+
+1. **List an offer.** Set a unit price in ISK, millions or billions. A live preview shows the exact amount. Enter a delivery estimate in hours or days and specify where to meet. The description accepts pasted fittings. A listing remains available until paused.
+2. **Place an order.** Select an AA-owned receiving character and a quantity. AAmazon locks in the listing details, price and deadlines at checkout. An order belongs to the two AA users even if they later change their mains. The order history records each transition. AA notifications alert the other party.
+3. **Deliver.** Use the contract instructions below, or complete a service or direct trade in game. For a direct trade the seller can request confirmation. The buyer selects **Confirm receipt** after receiving everything. A seller request alone cannot complete the order or extend the deadline.
+4. **Withdraw if overdue.** Under **Admin → AAmazon → Marketplace settings**, set the extra hours after estimated delivery. The default is 48. A six-hour listing placed on Monday at 10:00 UTC becomes eligible on Wednesday at 16:00 UTC. Setting the extra hours to zero makes it eligible at the estimate. The setting affects future purchases and newly accepted quotes. An outstanding, unexpired contract keeps withdrawal locked. The seller can decline an unfulfilled order.
+
+Prices are precise to 0.01 ISK, with a maximum order total of 9,999,999,999,999.99 ISK. Compact prices are rounded for browsing. Checkout and contract instructions show the full amount. A quantity can be 1–10,000 and a delivery estimate can be 1 hour to 365 days.
+
+### Imports
+
+A buyer selects **Request import**, pastes a single `https://janice.e-351.com/a/…` appraisal link or a plain item list, and chooses a recipient and destination. The importer opens the shared link or reads the pasted list. AAmazon stores the link without fetching the appraisal, exposing API keys or calculating a markup.
+
+Importers see unquoted requests under **Import desk**. One importer at a time quotes the full delivered price and estimate. The buyer can decline to return the request to the desk, or withdraw it freely before acceptance. An importer may retract an unaccepted quote. **Accept quote** starts both delivery and withdrawal timing. The accepted import follows the regular delivery flow.
+
+### EVE contracts
+
+- Under **Contract sync**, add any personal issuing characters or a corporation via a character with the necessary EVE access. Choose **Check now** to test a source. The task runs on an AA worker. Refresh the page to see the last check or an access error.
+- Create a private **item exchange** in EVE, assigned to the exact receiving character. Use the order reference as the entire contract title and charge the exact order total, with no reward. Issue it from a connected character or on behalf of a connected corporation after the order is committed.
+- AAmazon matches issuer, personal assignment, reference, price and issue time. An outstanding match shows **Contract sent**. A finished match accepted by the recipient completes the order. Rejected, cancelled, failed or expired contracts reopen the order when observed, preserving its original deadlines.
+- **Check the actual contents and pickup location in EVE.** The app tracks the contract header and status. It cannot certify the fitting, items or service. One order expects one contract. ESI caches and the polling interval can delay updates. If a contract falls outside ESI history or checking fails, the buyer can still confirm receipt manually.
+
+The periodic task dispatches a check per connected source for sellers with active orders. The worker rechecks the token owner, character ownership, scope and corporation association. AA manages credentials and ESI caching. AAmazon retains matched contract IDs and expiry times, along with order history. Disconnecting a source leaves the AA token in place. Use AA's token management to revoke it.
+
+## Local verification
+
+In a development virtual environment with the AA build prerequisites installed, run the following from the repository root.
+
+```sh
+python -m pip install -e '.[test]'
+python -m pytest -q
+python -m django check --settings=tests.settings
+python -m django makemigrations aamazon --check --dry-run --settings=tests.settings
+ruff check aamazon tests
+ruff format --check aamazon tests
+python -m build --wheel
+```
+
+The test settings use SQLite, memory caching, the AA URL hooks and the native AA templates. The test settings are for local use only. The optional schema check exercises both paginated operations through django-esi with simulated HTTP replies and the [public ESI specification](https://esi.evetech.net/meta/openapi.json). It does not need a real token.
+
+```sh
+mkdir -p .review
+curl --fail -H 'X-Compatibility-Date: 2026-11-19' https://esi.evetech.net/meta/openapi.json -o .review/esi-openapi.json
+python -m pytest -q tests/openapi.py
+```
+
+For the optional Discord checks, use `python -m pip install -e '.[test,discord]'` with your Multiverse distribution available. The integration tests use real Multiverse models, a test-only token and simulated HTTP responses. The preview generator writes `docs/discord-samples.js` from the same message builder the workers use.
+
+```sh
+python -m pytest -q --ds=tests.settings_discord tests/multiverse_integration.py
+python -m pytest -q tests/discord_preview.py
+```
+
+### Optional webhook preview
+
+From the checkout, run `python -m tests.webhook_preview` for a dry run. Add `--send` to post 25 fictional messages to an authorized Discord test channel. The script asks for the webhook in a hidden terminal prompt. It suppresses mentions and push notifications, uses demo links under `auth.example.test` and verifies each returned message ID, embed and button via [Discord's webhook API](https://docs.discord.com/developers/resources/webhook#execute-webhook). If interrupted, check the last numbered message in the channel before using `--start N` to resume. This exercises the channel rendering separately from Multiverse account selection and DM permissions.
+
+### Browser previews
+
+To regenerate the screenshots, run `python -m playwright install chromium` and `python -m pytest -q tests/review.py`. Set `CHROMIUM_PATH` to an existing Chromium executable if preferred. The browser test starts a temporary local site, uses fictional pilots, exercises the workflows at 390, 1024 and 1440 pixels, and writes desktop and phone images under `docs/screenshots/`. AA's theme loads its usual CDN assets. Open `docs/darkly.html` or `docs/review.html` locally. Add `-k darkly` or `-k flatly` to the browser test command to regenerate just one theme.

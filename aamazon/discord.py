@@ -1,0 +1,223 @@
+"""Private order updates via the site's Discord Multiverse bot."""
+
+import logging
+from datetime import timedelta
+from math import ceil
+
+from allianceauth import __url__ as auth_url
+from django.apps import apps
+from django.db import transaction
+from django.db.models import Exists, OuterRef
+from django.utils import timezone
+
+from . import __version__
+from .embeds import Notice, message_payload
+from .models import DiscordDelivery, MarketSettings
+
+logger = logging.getLogger(__name__)
+State = DiscordDelivery.State
+MAX_ATTEMPTS = 5
+
+
+def queue_event(event, kind, former_seller_id=None):
+    """Snapshot each participant's view inside the order transaction. Publish only IDs."""
+    if not apps.is_installed("aadiscordmultiverse"):
+        return
+    try:
+        # A local notification error must not roll back a purchase or an ESI update.
+        with transaction.atomic():
+            _enqueue(event, kind, former_seller_id)
+    except Exception as exc:
+        logger.error("Could not queue Discord for event %s (%s)", event.pk, type(exc).__name__)
+
+
+def _enqueue(event, kind, former_seller_id):
+    guild_id = MarketSettings.get_solo().discord_guild_id
+    if not guild_id:
+        return
+
+    from .tasks import deliver_discord
+
+    order = event.order
+    for user_id in (order.buyer_id, order.seller_id or former_seller_id):
+        if user_id is None:
+            continue
+        delivery, created = DiscordDelivery.objects.get_or_create(
+            event=event,
+            user_id=user_id,
+            defaults={
+                "guild_id": guild_id,
+                "kind": kind.name,
+                "payload": message_payload(event, kind, buyer=user_id == order.buyer_id),
+            },
+        )
+        if created:
+            transaction.on_commit(lambda pk=delivery.pk: deliver_discord.delay(pk), robust=True)
+
+
+def ready_deliveries():
+    """Keep messages in event order without filling the recovery batch with blocked rows."""
+    earlier = DiscordDelivery.objects.filter(
+        user_id=OuterRef("user_id"),
+        event__order_id=OuterRef("event__order_id"),
+        event_id__lt=OuterRef("event_id"),
+        state=State.PENDING,
+    )
+    return DiscordDelivery.objects.filter(
+        ~Exists(earlier), state=State.PENDING, next_attempt_at__lte=timezone.now()
+    )
+
+
+@transaction.atomic
+def claim(pk):
+    """A short lease prevents duplicate workers without holding locks during HTTP."""
+    delivery = ready_deliveries().select_for_update().filter(pk=pk).first()
+    if delivery is None:
+        return None
+    delivery.next_attempt_at = timezone.now() + timedelta(minutes=2)
+    delivery.attempts += 1
+    delivery.save(update_fields=["attempts", "next_attempt_at"])
+    return delivery
+
+
+def recipient(delivery):
+    if not apps.is_installed("aadiscordmultiverse"):
+        return None
+    from aadiscordmultiverse.models import DiscordManagedServer, MultiDiscordUser
+
+    user = delivery.user
+    order = delivery.event.order
+    if (
+        MarketSettings.get_solo().discord_guild_id != delivery.guild_id
+        or not user.is_active
+        or not user.has_perm("aamazon.basic_access")
+        or not DiscordManagedServer.user_can_access_guild(user, delivery.guild_id)
+    ):
+        return None
+    if user.pk not in (order.buyer_id, order.seller_id) and not (
+        delivery.kind in (Notice.QUOTE_DECLINED.name, Notice.RETRACTED.name)
+        and user.has_perm("aamazon.import_goods")
+    ):
+        return None
+
+    # A new or ambiguous link must never receive a previous account's pending DMs.
+    links = list(
+        MultiDiscordUser.objects.filter(
+            user=user, guild_id=delivery.guild_id, activated__isnull=False
+        ).values_list("uid", "activated")[:2]
+    )
+    if len(links) != 1:
+        return None
+    uid, activated = links[0]
+    if uid <= 0 or activated > delivery.event.created_at:
+        return None
+    if (
+        MultiDiscordUser.objects.filter(
+            guild_id=delivery.guild_id, uid=uid, activated__isnull=False
+        )
+        .exclude(user=user)
+        .exists()
+    ):
+        return None
+    return uid
+
+
+class SendError(Exception):
+    """Only store a safe summary of the failure. Never include a response or credentials."""
+
+    def __init__(self, detail, retry_after=None):
+        super().__init__(detail)
+        self.retry_after = retry_after
+
+
+def rate_limit_delay(response):
+    try:
+        seconds = response.json().get("retry_after")
+    except (ValueError, AttributeError):
+        seconds = None
+    try:
+        return max(1, ceil(float(seconds or response.headers.get("Retry-After", 60))))
+    except (ValueError, TypeError, OverflowError):
+        return 60
+
+
+def send_message(delivery, uid):
+    import requests
+    from aadiscordmultiverse.app_settings import DISCORD_BOT_TOKEN
+    from aadiscordmultiverse.discord_client.app_settings import DISCORD_API_BASE_URL
+
+    if not DISCORD_BOT_TOKEN:
+        raise SendError("Multiverse bot token missing")
+
+    def post(path, body):
+        try:
+            response = requests.post(
+                DISCORD_API_BASE_URL.rstrip("/") + path,
+                headers={
+                    "Authorization": f"Bot {DISCORD_BOT_TOKEN}",
+                    "User-Agent": f"DiscordBot ({auth_url}, {__version__}) AAmazon",
+                },
+                json=body,
+                timeout=(5, 15),
+                allow_redirects=False,
+            )
+        except requests.RequestException:
+            raise SendError("Discord connection error", 0) from None
+
+        status = response.status_code
+        if status == 429:
+            raise SendError("Discord rate limit", rate_limit_delay(response))
+        if status == 408 or status >= 500:
+            raise SendError(f"Discord unavailable (HTTP {status})", 0)
+        if status == 403:
+            raise SendError("Discord refused this DM (HTTP 403)")
+        if not 200 <= status < 300:
+            raise SendError(f"Discord rejected request (HTTP {status})")
+        return response
+
+    channel = post("/users/@me/channels", {"recipient_id": str(uid)})
+    try:
+        channel_id = int(channel.json()["id"])
+        if channel_id <= 0:
+            raise ValueError
+    except (ValueError, KeyError, TypeError, OverflowError):
+        raise SendError("Invalid Discord channel response", 0) from None
+
+    post(
+        f"/channels/{channel_id}/messages",
+        {**delivery.payload, "nonce": f"aam-{delivery.pk}", "enforce_nonce": True},
+    )
+
+
+def send_delivery(pk):
+    delivery = claim(pk)
+    if delivery is None:
+        return
+    lease = DiscordDelivery.objects.filter(pk=pk, state=State.PENDING, attempts=delivery.attempts)
+    try:
+        if delivery.attempts > MAX_ATTEMPTS:
+            raise SendError("Retry limit reached")
+        uid = recipient(delivery)
+        if uid is None:
+            state, detail = State.SKIPPED, "No eligible Multiverse link or access changed"
+        else:
+            send_message(delivery, uid)
+            state, detail = State.SENT, ""
+    except SendError as exc:
+        state, detail = State.FAILED, str(exc)
+        if exc.retry_after is not None and delivery.attempts < MAX_ATTEMPTS:
+            delay = max(exc.retry_after, 15 * 2 ** (delivery.attempts - 1))
+            lease.update(next_attempt_at=timezone.now() + timedelta(seconds=delay), detail=detail)
+            return
+    except Exception as exc:
+        # Keep worker tracebacks from serializing bot credentials or private order details.
+        logger.error("Discord delivery %s failed (%s)", pk, type(exc).__name__)
+        state, detail = State.FAILED, "Multiverse integration error"
+
+    lease.update(
+        state=state,
+        detail=detail,
+        next_attempt_at=None,
+        delivered_at=timezone.now() if state == State.SENT else None,
+        payload={},
+    )

@@ -1,0 +1,75 @@
+{% extends "aamazon/base.html" %}
+{% load aamazon %}
+{% block market_content %}
+<form method="get" class="market-filter mb-3" role="search">
+    <div class="search-wrap"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+        <input aria-label="Search listings, sellers or locations" class="form-control" type="search" name="q" value="{{ q }}" placeholder="Listing, seller or location" maxlength="120">
+    </div>
+    <select class="form-select" name="category" aria-label="Category">
+        <option value="">All categories</option>
+        {% for key, name in categories %}
+            <option value="{{ key }}" {% if category == key %}selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+    </select>
+    <select class="form-select" name="sort" aria-label="Sort listings">
+        <option value="">Latest first</option>
+        <option value="price" {% if sort == "price" %}selected{% endif %}>Lowest price</option>
+        <option value="-price" {% if sort == "-price" %}selected{% endif %}>Highest price</option>
+        <option value="delivery_hours" {% if sort == "delivery_hours" %}selected{% endif %}>Fastest delivery</option>
+    </select>
+    <button class="btn btn-primary" type="submit">Search</button>
+    {% if q or category or sort %}<a class="btn btn-link" href="{{ request.path }}">Reset</a>{% endif %}
+</form>
+{% if items %}
+<div class="market-results">
+    <table class="table align-middle mb-0" aria-label="{{ title }}">
+        <thead><tr>
+            <th>Listing</th>
+            {% if manage %}<th>Status</th>{% else %}<th>Seller</th>{% endif %}
+            <th>Location</th><th>Delivery</th><th class="text-end">Unit price</th>
+            <th><span class="visually-hidden">Actions</span></th>
+        </tr></thead>
+        <tbody>
+        {% for item in items %}
+        <tr>
+            <td>{% include "aamazon/product.html" %}</td>
+            {% if manage %}
+                <td data-field="Status">{% if item.active %}<span class="order-state state-completed">Active</span>{% else %}<span class="order-state">Paused</span>{% endif %}</td>
+            {% else %}
+                <td data-field="Seller">{{ item.seller_name }}</td>
+            {% endif %}
+            <td data-field="Location">{{ item.location }}</td>
+            <td data-field="Delivery"><span class="text-nowrap"><i class="fa-solid fa-clock text-body-secondary me-1"></i>{{ item.delivery_hours|duration }}</span></td>
+            <td data-field="Unit price" class="text-end fw-bold money" title="{{ item.price|exact_isk }}">{{ item.price|isk }}</td>
+            <td class="text-end">
+                {% if manage %}
+                    <form class="d-flex justify-content-end gap-2" method="post" action="{% url 'aamazon:toggle' item.pk %}">
+                        {% csrf_token %}<input type="hidden" name="revision" value="{{ item.revision }}">
+                        <a class="btn btn-sm btn-outline-primary" href="{% url 'aamazon:edit' item.pk %}">Edit</a>
+                        <button class="btn btn-sm btn-outline-secondary" type="submit">{% if item.active %}Pause{% else %}Publish{% endif %}</button>
+                    </form>
+                {% elif item.seller_id == user.pk %}
+                    <a class="btn btn-sm btn-outline-primary" href="{% url 'aamazon:edit' item.pk %}">Edit</a>
+                {% else %}
+                    <a class="btn btn-sm btn-primary" href="{% url 'aamazon:checkout' item.pk %}">Order</a>
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}
+    <div class="empty-state">
+        <i class="fa-solid fa-box-open fs-2 mb-3"></i>
+        {% if q or category %}
+            <h2 class="h5">No matching listings</h2><a href="{{ request.path }}">Clear filters</a>
+        {% elif manage %}
+            <h2 class="h5">You have no listings yet</h2><a href="{% url 'aamazon:new' %}">Create your first listing</a>
+        {% else %}
+            <h2 class="h5">No listings available</h2><a href="{% url 'aamazon:import' %}">Request an import</a>
+        {% endif %}
+    </div>
+{% endif %}
+{% include "aamazon/pagination.html" %}
+{% endblock %}

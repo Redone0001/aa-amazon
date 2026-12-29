@@ -1,0 +1,12 @@
+{% if items %}
+<div class="d-flex flex-wrap gap-2 justify-content-between align-items-center text-body-secondary small mt-3">
+    <span>Showing {{ items.start_index }}–{{ items.end_index }} of {{ items.paginator.count }}</span>
+    {% if items.has_other_pages %}
+        <nav class="d-flex align-items-center gap-3" aria-label="Pagination">
+            {% if items.has_previous %}<a href="{% querystring page=items.previous_page_number %}">Previous</a>{% endif %}
+            Page {{ items.number }} of {{ items.paginator.num_pages }}
+            {% if items.has_next %}<a href="{% querystring page=items.next_page_number %}">Next</a>{% endif %}
+        </nav>
+    {% endif %}
+</div>
+{% endif %}

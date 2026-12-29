@@ -1,0 +1,30 @@
+{% extends "aamazon/base.html" %}
+{% load django_bootstrap5 %}
+{% block market_content %}
+<h2 class="h4 fw-bold mb-3">{{ title }}</h2>
+<form method="post">
+    {% csrf_token %}
+    {% if item %}<input type="hidden" name="revision" value="{{ item.revision }}">{% endif %}
+    <div class="market-split">
+        <section class="market-panel">
+            <h3 class="h5 fw-bold mb-3">Listing details</h3>
+            {% bootstrap_field form.title %}
+            {% bootstrap_field form.category %}
+            {% bootstrap_field form.location %}
+            {% bootstrap_field form.description wrapper_class="" %}
+        </section>
+        <section class="market-panel">
+            <h3 class="h5 fw-bold mb-3">Price and delivery</h3>
+            {% include "aamazon/terms.html" with price_label="Price per unit" %}
+            <p class="small text-body-secondary border-top pt-3">
+                {% if item %}Changes only apply to new orders.{% if not item.active %} Saving keeps the listing paused.{% endif %}
+                {% else %}Your listing will appear under {{ user.profile.main_character.character_name }}. Buyers can order more than one unit.{% endif %}
+            </p>
+            <div class="d-flex flex-wrap gap-2">
+                <button class="btn btn-primary" type="submit">{% if item %}Save changes{% else %}Publish listing{% endif %}</button>
+                <a class="btn btn-outline-secondary" href="{% url 'aamazon:listings' %}">Cancel</a>
+            </div>
+        </section>
+    </div>
+</form>
+{% endblock %}

@@ -1,0 +1,22 @@
+from django.urls import path
+
+from . import views
+
+app_name = "aamazon"
+urlpatterns = [
+    path("", views.market, name="market"),
+    path("listings/", views.market, {"manage": True}, name="listings"),
+    path("listings/new/", views.edit_listing, name="new"),
+    path("listings/<int:pk>/edit/", views.edit_listing, name="edit"),
+    path("listings/<int:pk>/toggle/", views.toggle_listing, name="toggle"),
+    path("listings/<int:pk>/order/", views.checkout, name="checkout"),
+    path("orders/", views.order_list, name="orders"),
+    path("orders/<int:pk>/", views.order_detail, name="order"),
+    path("orders/<int:pk>/update/", views.update_order, name="update"),
+    path("imports/new/", views.checkout, name="import"),
+    path("imports/", views.order_list, {"desk": True}, name="desk"),
+    path("contracts/", views.sources, name="sources"),
+    path("contracts/character/", views.add_character, name="add_character"),
+    path("contracts/corporation/", views.add_corporation, name="add_corporation"),
+    path("contracts/<int:pk>/", views.manage_source, name="source"),
+]

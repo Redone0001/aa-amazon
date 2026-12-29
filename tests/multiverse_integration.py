@@ -1,0 +1,419 @@
+"""Run with --ds=tests.settings_discord. Use the real Multiverse tables and mocked HTTP."""
+
+from datetime import timedelta
+from unittest.mock import Mock, call, patch
+
+import pytest
+import requests
+from aadiscordmultiverse.models import DiscordManagedServer, MultiDiscordUser
+from django.contrib.auth.models import Permission
+from django.db import transaction
+from django.urls import reverse
+from django.utils import timezone
+
+from aamazon import contracts, discord, orders, tasks
+from aamazon.embeds import Notice
+from aamazon.models import DiscordDelivery, MarketSettings, Order, order_reference
+
+from .helpers import contract_for, path, token_for
+
+State = DiscordDelivery.State
+GUILD = 100000000000000001
+BUYER = 200000000000000002
+SELLER = 300000000000000003
+IMPORTER = 400000000000000004
+
+
+def reply(status=200, **body):
+    response = Mock(status_code=status, headers={})
+    response.json.return_value = body
+    return response
+
+
+@pytest.fixture(autouse=True)
+def offline():
+    with (
+        patch("requests.post", return_value=reply(id="444")) as post,
+        patch.object(tasks.deliver_discord, "delay") as delay,
+    ):
+        yield post, delay
+
+
+def link(server, user, uid):
+    user.user_permissions.add(
+        Permission.objects.get(
+            content_type__app_label="aadiscordmultiverse", codename="access_discord_multiverse"
+        )
+    )
+    server.character_access.add(user.profile.main_character)
+    return MultiDiscordUser.objects.create(
+        guild=server, user=user, uid=uid, activated=timezone.now()
+    )
+
+
+@pytest.fixture
+def guild(seller, buyer, importer):
+    server = DiscordManagedServer(guild_id=GUILD, server_name="Demo")
+    DiscordManagedServer.objects.bulk_create([server])
+    link(server, seller, SELLER)
+    link(server, buyer, BUYER)
+    link(server, importer, IMPORTER)
+    config = MarketSettings.get_solo()
+    config.discord_guild_id = GUILD
+    config.save()
+    return server
+
+
+def checkout(buyer):
+    return dict(
+        recipient=buyer.profile.main_character,
+        ticket=order_reference(),
+        quantity=2,
+        note="secret",
+        title="Doctrine resupply",
+        items="Damage Control II    3",
+        location="Jita",
+        janice_url="https://janice.e-351.com/a/secret",
+    )
+
+
+@pytest.fixture
+def sale(guild, buyer, listing):
+    return orders.place_order(buyer, checkout(buyer), listing)
+
+
+def delivery(order, user, kind=Notice.PLACED):
+    return DiscordDelivery.objects.get(event__order=order, user=user, kind=kind.name)
+
+
+def test_select_server_or_turn_off(admin_client, guild):
+    url = reverse("admin:aamazon_marketsettings_change")
+    page = admin_client.get(url)
+    assert f"Demo ({GUILD})".encode() in page.content
+    for value, expected in (("", None), (GUILD, GUILD), (GUILD + 42, GUILD)):
+        result = admin_client.post(
+            url, {"discord_guild_id": value, "withdrawal_grace_hours": "48", "_save": "Save"}
+        )
+        assert result.status_code == (200 if value == GUILD + 42 else 302)
+        assert MarketSettings.get_solo().discord_guild_id == expected
+
+
+def test_after_commit_one_dm_each(
+    guild, buyer, seller, listing, offline, django_capture_on_commit_callbacks
+):
+    post, delay = offline
+    data = checkout(buyer)
+    with (
+        patch("aamazon.orders.notify.info") as native,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        order = orders.place_order(buyer, data, listing)
+        assert orders.place_order(buyer, data, listing) == order
+        discord.queue_event(order.events.get(), Notice.PLACED)
+        delay.assert_not_called()
+    native.assert_called_once()
+    assert native.call_args.args[0] == seller
+    first, second = delivery(order, buyer), delivery(order, seller)
+    assert delay.call_args_list == [call(first.pk), call(second.pk)]
+    assert DiscordDelivery.objects.count() == 2
+    post.assert_not_called()
+    for dm, uid, role in [(first, BUYER, "Purchase"), (second, SELLER, "Sale")]:
+        tasks.deliver_discord(dm.pk)
+        tasks.deliver_discord(dm.pk)
+        dm.refresh_from_db()
+        assert dm.state == State.SENT and dm.attempts == 1 and dm.delivered_at
+        assert dm.payload == {} and dm.next_attempt_at is None
+        channel, message = post.call_args_list
+        assert channel.args == ("https://discord.com/api/v10/users/@me/channels",)
+        assert channel.kwargs["json"] == {"recipient_id": str(uid)}
+        assert message.args == ("https://discord.com/api/v10/channels/444/messages",)
+        assert message.kwargs["headers"]["Authorization"] == "Bot test-bot-only"
+        assert "AAmazon" in message.kwargs["headers"]["User-Agent"]
+        assert not message.kwargs["allow_redirects"]
+        payload = message.kwargs["json"]
+        assert payload["enforce_nonce"] and payload["nonce"] == f"aam-{dm.pk}"
+        assert "secret" not in str(payload)
+        embed = payload["embeds"][0]
+        assert role in embed["author"]["name"]
+        assert embed["title"] == "Order placed"
+        assert embed["url"] == "https://auth.example.test" + path("order", order.pk)
+        assert "Buyer Pilot" in str(embed)
+        post.reset_mock()
+
+
+def test_rollback_prevents_dm(guild, buyer, listing, offline, django_capture_on_commit_callbacks):
+    with django_capture_on_commit_callbacks(execute=True), transaction.atomic():
+        orders.place_order(buyer, checkout(buyer), listing)
+        transaction.set_rollback(True)
+    assert not DiscordDelivery.objects.exists()
+    offline[1].assert_not_called()
+
+
+def test_direct_trade_and_correct_order(sale, buyer, seller, offline):
+    first = orders.change_order(seller, sale.pk, sale.revision, "request_confirmation")
+    orders.change_order(buyer, first.pk, first.revision, "confirm")
+    for user in [buyer, seller]:
+        request = delivery(sale, user, Notice.CONFIRMATION)
+        done = delivery(sale, user, Notice.CONFIRMED)
+        assert "Delivery due" in str(request.payload) and "Completed" in str(done.payload)
+        assert ("Review delivery" in str(request.payload)) == (user == buyer)
+        tasks.deliver_discord(done.pk)
+        done.refresh_from_db()
+        assert done.attempts == 0
+        for dm in (delivery(sale, user), request, done):
+            tasks.deliver_discord(dm.pk)
+    assert DiscordDelivery.objects.filter(state=State.SENT).count() == 6
+
+
+def test_contract_events_replayed_only_once(sale, buyer, seller):
+    source = contracts.register_source(seller, token_for(seller), False)
+    contract = contract_for(source, sale)
+    assert contracts.apply_contract(source, sale.pk, contract)
+    assert not contracts.apply_contract(source, sale.pk, contract)
+    contract.status = "rejected"
+    assert contracts.apply_contract(source, sale.pk, contract)
+    contract = contract_for(source, sale, status="finished", acceptor_id=sale.recipient_id)
+    assert contracts.apply_contract(source, sale.pk, contract)
+    assert not contracts.apply_contract(source, sale.pk, contract)
+    assert DiscordDelivery.objects.count() == 8
+    for user in [buyer, seller]:
+        assert "Expires" in str(delivery(sale, user, Notice.CONTRACT).payload)
+        assert "4100042" in str(delivery(sale, user, Notice.CONTRACT).payload)
+        assert "4100042" not in str(delivery(sale, user, Notice.REOPENED).payload)
+        assert "Contract completed" in str(delivery(sale, user, Notice.COMPLETED).payload)
+
+
+def test_import_participants_and_quotes(guild, buyer, importer, seller):
+    order = orders.place_order(buyer, checkout(buyer))
+    assert DiscordDelivery.objects.get().user == buyer
+    assert "secret" not in str(delivery(order, buyer, Notice.REQUESTED).payload)
+    quote = orders.change_order(
+        importer, order.pk, order.revision, "quote", {"price": 1250000000, "delivery_hours": 48}
+    )
+    orders.change_order(buyer, order.pk, quote.revision, "accept")
+    for user in (buyer, importer):
+        payload = delivery(order, user, Notice.QUOTED).payload
+        assert "1.25 B ISK" in str(payload) and "2 days" in str(payload)
+        assert ("Review quote" in str(payload)) == (user == buyer)
+        assert "secret" not in str(payload)
+        assert "Delivery due" in str(delivery(order, user, Notice.ACCEPTED).payload)
+    assert not DiscordDelivery.objects.filter(user=seller).exists()
+    assert DiscordDelivery.objects.count() == 5
+
+
+@pytest.mark.parametrize("kind", [Notice.QUOTE_DECLINED, Notice.RETRACTED])
+def test_released_importer_gets_only_their_own_update(guild, buyer, importer, kind):
+    request = orders.place_order(buyer, checkout(buyer))
+    quote = orders.change_order(
+        importer, request.pk, request.revision, "quote", {"price": 5000000, "delivery_hours": 12}
+    )
+    actor = importer if kind == Notice.RETRACTED else buyer
+    released = orders.change_order(actor, request.pk, quote.revision, "release")
+    orders.change_order(buyer, request.pk, released.revision, "withdraw")
+    previous = delivery(request, importer, Notice.QUOTED)
+    current = delivery(request, importer, kind)
+    assert current.payload["embeds"][0]["url"].endswith(path("desk"))
+    assert "Buyer Pilot" not in str(current.payload)
+    assert "Jita" not in str(current.payload)
+    assert (
+        delivery(request, buyer, kind)
+        .payload["embeds"][0]["url"]
+        .endswith(path("order", request.pk))
+    )
+    tasks.deliver_discord(previous.pk)
+    tasks.deliver_discord(current.pk)
+    previous.refresh_from_db()
+    current.refresh_from_db()
+    assert previous.state == State.SKIPPED and current.state == State.SENT
+    assert DiscordDelivery.objects.get(kind=Notice.WITHDRAWN.name).user == buyer
+
+
+@pytest.mark.parametrize("kind", [Notice.DECLINED, Notice.WITHDRAWN])
+def test_cancellations(sale, buyer, seller, kind):
+    Order.objects.filter(pk=sale.pk).update(withdraw_at=timezone.now())
+    user, action = (seller, "decline") if kind == Notice.DECLINED else (buyer, "withdraw")
+    orders.change_order(user, sale.pk, sale.revision, action)
+    assert delivery(sale, buyer, kind) and delivery(sale, seller, kind)
+
+
+def test_other_guild_never_receives_message(guild, buyer, sale, offline):
+    other = DiscordManagedServer(guild_id=GUILD + 1, server_name="Other")
+    DiscordManagedServer.objects.bulk_create([other])
+    link(other, buyer, 123456)
+    tasks.deliver_discord(delivery(sale, buyer).pk)
+    assert offline[0].call_args_list[0].kwargs["json"] == {"recipient_id": str(BUYER)}
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "unlinked",
+        "other_guild",
+        "unactivated",
+        "new_link",
+        "ambiguous",
+        "disabled",
+        "different_server",
+        "access_lost",
+        "guild_access_lost",
+        "inactive",
+    ],
+)
+def test_recheck_eligibility(guild, sale, buyer, offline, reason):
+    account = MultiDiscordUser.objects.get(user=buyer)
+    match reason:
+        case "unlinked":
+            account.delete()
+        case "other_guild":
+            other = DiscordManagedServer(guild_id=GUILD + 1)
+            DiscordManagedServer.objects.bulk_create([other])
+            account.guild = other
+            account.save()
+        case "unactivated" | "new_link":
+            account.activated = None if reason == "unactivated" else timezone.now()
+            account.save()
+        case "ambiguous":
+            link(guild, buyer, 55555)
+        case "disabled" | "different_server":
+            config = MarketSettings.get_solo()
+            config.discord_guild_id = None if reason == "disabled" else GUILD + 1
+            config.save()
+        case "access_lost":
+            buyer.user_permissions.clear()
+        case "guild_access_lost":
+            guild.character_access.remove(buyer.profile.main_character)
+        case "inactive":
+            buyer.is_active = False
+            buyer.save()
+    dm = delivery(sale, buyer)
+    tasks.deliver_discord(dm.pk)
+    dm.refresh_from_db()
+    assert dm.state == State.SKIPPED and dm.payload == {}
+    offline[0].assert_not_called()
+
+
+def test_broker_failure_and_recovery(
+    guild, buyer, listing, offline, django_capture_on_commit_callbacks
+):
+    post, delay = offline
+    delay.side_effect = ConnectionError
+    with (
+        patch("aamazon.orders.notify.info") as native,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        sale = orders.place_order(buyer, checkout(buyer), listing)
+    assert sale.pk and Order.objects.count() == 1
+    native.assert_called_once()
+    post.assert_not_called()
+    delay.reset_mock(side_effect=True)
+    tasks.dispatch_pending_discord()
+    assert delay.call_count == 2
+
+
+def test_limited_retry_keeps_snapshot_and_nonce(sale, buyer, seller, offline):
+    post, delay = offline
+    dm = delivery(sale, buyer)
+    tasks.deliver_discord(delivery(sale, seller).pk)
+    post.side_effect = [reply(id="444"), reply(429, retry_after=93.2)]
+    now = timezone.now()
+    tasks.deliver_discord(dm.pk)
+    dm.refresh_from_db()
+    assert dm.state == State.PENDING and dm.attempts == 1
+    assert dm.next_attempt_at >= now + timedelta(seconds=94)
+    assert "Order placed" in str(dm.payload)
+    first = post.call_args.kwargs["json"]
+    tasks.dispatch_pending_discord()
+    delay.assert_not_called()
+    tasks.deliver_discord(dm.pk)
+    assert post.call_args.kwargs["json"] == first
+    DiscordDelivery.objects.filter(pk=dm.pk).update(next_attempt_at=now)
+    tasks.dispatch_pending_discord()
+    delay.assert_called_once_with(dm.pk)
+    post.side_effect = None
+    tasks.deliver_discord(dm.pk)
+    dm.refresh_from_db()
+    assert dm.state == State.SENT and dm.attempts == 2 and dm.payload == {}
+    assert post.call_args.kwargs["json"] == first
+
+
+@pytest.mark.parametrize("error", [requests.Timeout("secret"), reply(502), reply(id="../oops")])
+def test_temporary_failures_do_not_leak_and_are_bounded(sale, buyer, offline, error, caplog):
+    post, _ = offline
+    dm = delivery(sale, buyer)
+    post.side_effect = [error] * discord.MAX_ATTEMPTS
+    for _ in range(discord.MAX_ATTEMPTS):
+        DiscordDelivery.objects.filter(pk=dm.pk).update(next_attempt_at=timezone.now())
+        tasks.deliver_discord(dm.pk)
+    dm.refresh_from_db()
+    assert dm.state == State.FAILED and dm.payload == {} and dm.next_attempt_at is None
+    assert dm.attempts == discord.MAX_ATTEMPTS
+    assert "secret" not in dm.detail and "test-bot-only" not in caplog.text
+    assert "secret" not in caplog.text
+
+
+def test_dm_blocked_does_not_affect_other_user(sale, buyer, seller, offline):
+    post, _ = offline
+    post.side_effect = [reply(id="444"), reply(403, message="secret"), reply(id="445"), reply()]
+    dm = delivery(sale, buyer)
+    tasks.deliver_discord(dm.pk)
+    tasks.deliver_discord(delivery(sale, seller).pk)
+    dm.refresh_from_db()
+    assert dm.state == State.FAILED and "403" in dm.detail and "secret" not in dm.detail
+    assert delivery(sale, seller).state == State.SENT
+
+
+def test_no_bot_token_no_post(sale, buyer, offline):
+    with patch("aadiscordmultiverse.app_settings.DISCORD_BOT_TOKEN", ""):
+        tasks.deliver_discord(delivery(sale, buyer).pk)
+    assert delivery(sale, buyer).state == State.FAILED
+    offline[0].assert_not_called()
+
+
+def test_multiple_workers_and_recovery_from_crash(sale, buyer, offline):
+    dm = delivery(sale, buyer)
+    assert discord.claim(dm.pk) is not None
+    tasks.deliver_discord(dm.pk)
+    offline[0].assert_not_called()
+    DiscordDelivery.objects.filter(pk=dm.pk).update(next_attempt_at=timezone.now())
+    tasks.deliver_discord(dm.pk)
+    dm.refresh_from_db()
+    assert dm.state == State.SENT and dm.attempts == 2
+
+
+def test_duplicate_user_id_across_aa_accounts(sale, buyer, seller, offline):
+    MultiDiscordUser.objects.filter(user=seller).update(uid=BUYER)
+    tasks.deliver_discord(delivery(sale, buyer).pk)
+    assert delivery(sale, buyer).state == State.SKIPPED
+    offline[0].assert_not_called()
+
+
+def test_payload_error_rollback_only_affects_messages(
+    guild, buyer, listing, offline, django_capture_on_commit_callbacks, caplog
+):
+    with (
+        patch("aamazon.discord.message_payload", side_effect=[{}, ValueError("secret")]),
+        patch("aamazon.orders.notify.info") as native,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        order = orders.place_order(buyer, checkout(buyer), listing)
+    assert Order.objects.get() == order
+    assert not DiscordDelivery.objects.exists()
+    offline[1].assert_not_called()
+    native.assert_called_once()
+    assert "secret" not in caplog.text
+
+
+def test_recovery_handles_only_next_delivery_per_recipient(sale, buyer, seller, offline):
+    changed = orders.change_order(seller, sale.pk, sale.revision, "request_confirmation")
+    orders.change_order(buyer, sale.pk, changed.revision, "confirm")
+    tasks.dispatch_pending_discord()
+    assert offline[1].call_args_list == [call(delivery(sale, user).pk) for user in [buyer, seller]]
+
+
+def test_delivery_admin_is_read_only(admin_client, sale, buyer):
+    dm = delivery(sale, buyer)
+    response = admin_client.get(reverse("admin:aamazon_discorddelivery_changelist"))
+    assert response.status_code == 200 and sale.reference.encode() in response.content
+    assert b"Order placed" in response.content and b"View order" not in response.content
+    change = reverse("admin:aamazon_discorddelivery_change", args=[dm.pk])
+    assert admin_client.post(change, {"state": State.SENT}).status_code == 403

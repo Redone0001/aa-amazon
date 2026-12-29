@@ -1,0 +1,29 @@
+{% extends "aamazon/base.html" %}
+{% load tz %}
+{% block market_content %}
+<h2 class="h4 fw-bold">Contract sync</h2>
+<p>Connect the characters and corporations you use to issue contracts. For a corporation, sign in with a pilot who can read its contracts.</p>
+<div class="d-flex flex-wrap gap-2 mb-4">
+    <a class="btn btn-primary" href="{% url 'aamazon:add_character' %}"><i class="fa-solid fa-user-plus me-2"></i>Add character</a>
+    <a class="btn btn-outline-primary" href="{% url 'aamazon:add_corporation' %}"><i class="fa-solid fa-building me-2"></i>Add corporation</a>
+</div>
+{% for source in sources %}
+    <section class="market-panel d-flex justify-content-between flex-wrap gap-3 align-items-center mb-3">
+        <div>
+            <h3 class="h5 fw-bold mb-1">{{ source.name }}</h3>
+            <div>{% if source.corporate %}Corporation via {{ source.authorized_by }}{% else %}Character{% endif %}</div>
+            <div class="small text-body-secondary">{% if source.last_checked %}Last check {{ source.last_checked|utc|date:"j M Y, H:i" }} UTC{% else %}Waiting for first check{% endif %}</div>
+            {% if not source.token_id %}<div class="text-danger">Token removed. Add this source again.</div>
+            {% elif source.error %}<div class="text-danger">{{ source.error }}</div>{% endif %}
+        </div>
+        <form action="{% url 'aamazon:source' source.pk %}" method="post" class="d-flex gap-2 flex-wrap">
+            {% csrf_token %}
+            {% if source.token_id %}<button class="btn btn-primary" name="action" value="check">Check now</button>{% endif %}
+            <button class="btn btn-outline-danger" name="action" value="disconnect" data-confirm="Stop checking this source in AAmazon?">Disconnect</button>
+        </form>
+    </section>
+{% empty %}
+    <div class="empty-state"><i class="fa-solid fa-file-contract fs-2 mb-3"></i><h3 class="h5 mb-0">No contract sources connected</h3></div>
+{% endfor %}
+<p class="text-body-secondary small mt-3">Use the order reference as the full contract title. ESI checks can take a few minutes. Disconnecting stops AAmazon checks and leaves the token in AA.</p>
+{% endblock %}
