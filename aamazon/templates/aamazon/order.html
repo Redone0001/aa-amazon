@@ -10,14 +10,15 @@
         <section class="market-panel">
             {% include "aamazon/product.html" with item=order %}
             <dl class="facts mt-4">
-                <dt>Recipient</dt><dd>{{ order.recipient_name }}</dd>
-                <dt>{% if order.is_import %}Importer{% else %}Seller{% endif %}</dt><dd>{{ order.seller_name|default:"Unassigned" }}</dd>
+                <dt>Recipient</dt><dd>{% include "aamazon/name.html" with name=order.recipient_name label="Copy recipient name" only %}</dd>
+                <dt>{% if order.is_import %}Importer{% else %}Seller{% endif %}</dt>
+                <dd>{% include "aamazon/name.html" with name=order.seller_name label="Copy seller name" only %}</dd>
                 <dt>Location</dt><dd>{{ order.location }}</dd>
                 {% if order.unit_price %}
                     {% if order.quantity > 1 %}
                         <dt>Unit price</dt><dd>{{ order.unit_price|exact_isk }} × {{ order.quantity }}</dd>
                     {% endif %}
-                    <dt>Total</dt><dd class="fw-bold">{{ order.total|exact_isk }}</dd>
+                    <dt>Total</dt><dd class="fw-bold copy-value">{{ order.total|exact_isk }}{% include "aamazon/copy.html" with value=order.total|contract_isk label="Copy exact total" only %}</dd>
                     <dt>Estimated delivery</dt><dd>{{ order.delivery_hours|duration }}</dd>
                 {% endif %}
                 {% if order.due_at %}
@@ -64,7 +65,7 @@
                 <p class="mb-0">You’ll receive an AA notification when an importer sends a quote.</p>
             {% elif order.status == "quoted" %}
                 <h3 class="h5 fw-bold mb-3">Import quote</h3>
-                <p class="fs-4 fw-bold mb-1">{{ order.total|isk }}</p>
+                <p class="fs-4 fw-bold mb-1 copy-value">{{ order.total|isk }}{% include "aamazon/copy.html" with value=order.total|contract_isk label="Copy exact total" only %}</p>
                 <p>Delivery in {{ order.delivery_hours|duration }} from acceptance.</p>
                 {% if buyer %}
                     <p class="small text-body-secondary">After accepting, you can withdraw an unfulfilled order {{ policy.withdrawal_grace_hours|duration }} after the delivery estimate.</p>
@@ -83,11 +84,15 @@
                     <p class="small text-body-secondary">Expires {{ order.contract_expiry|utc|date:"j M Y, H:i" }} UTC</p>
                 {% elif seller %}
                     <h3 class="h5 fw-bold">Send an item exchange</h3>
-                    <p>Assign a private contract to <strong>{{ order.recipient_name }}</strong> for <strong>{{ order.total|exact_isk }}</strong>. Use this exact title.</p>
-                    <div class="copy-reference mb-3 d-flex align-items-center justify-content-between gap-2">
-                        <strong>{{ order.reference }}</strong>
-                        <button class="btn btn-sm btn-outline-primary" type="button" data-copy="{{ order.reference }}">Copy</button>
-                    </div>
+                    <p>Use these values for a private contract in EVE.</p>
+                    <dl class="copy-reference mb-3">
+                        <dt>Assign to</dt>
+                        <dd><strong>{{ order.recipient_name }}</strong>{% include "aamazon/copy.html" with value=order.recipient_name label="Copy recipient name" only %}</dd>
+                        <dt>You receive</dt>
+                        <dd><strong>{{ order.total|exact_isk }}</strong>{% include "aamazon/copy.html" with value=order.total|contract_isk label="Copy exact total" only %}</dd>
+                        <dt>Contract title</dt>
+                        <dd><strong>{{ order.reference }}</strong>{% include "aamazon/copy.html" with value=order.reference label="Copy contract title" only %}</dd>
+                    </dl>
                     {% if fulfiller %}
                         <p class="small">{% if connected %}Use a character or corporation linked in{% else %}Connect your character or corporation for automatic checks in{% endif %} <a href="{% url 'aamazon:sources' %}">Contract sync</a>.</p>
                     {% endif %}

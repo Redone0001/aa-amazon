@@ -106,6 +106,43 @@
 }
 .aamazon .facts dt { font-weight: 400; color: var(--bs-secondary-color); }
 .aamazon .facts dd { margin: 0; }
+.aamazon .copy-value {
+    display: inline-flex;
+    max-width: 100%;
+    min-width: 0;
+    align-items: center;
+    gap: .3rem;
+    vertical-align: middle;
+}
+.aamazon .copy-value > :first-child { min-width: 0; }
+.aamazon .copy-button {
+    --bs-btn-color: var(--bs-secondary-color);
+    --bs-btn-hover-color: var(--bs-body-color);
+    --bs-btn-hover-bg: var(--bs-secondary-bg);
+    --bs-btn-focus-shadow-rgb: var(--bs-primary-rgb);
+    --bs-btn-padding-x: 0;
+    --bs-btn-padding-y: 0;
+    display: inline-grid;
+    place-items: center;
+    font-size: .86rem;
+    width: 1.8rem;
+    height: 1.8rem;
+    flex-shrink: 0;
+}
+.aamazon .copy-button.copied { color: #087762; background: #e1f6ef; }
+.aamazon .copy-reference dt { font-size: .86rem; font-weight: normal; color: var(--bs-secondary-color); }
+.aamazon .copy-reference dd {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    justify-content: space-between;
+    margin-bottom: 0;
+}
+.aamazon .copy-reference dd + dt {
+    border-top: 1px solid var(--bs-border-color);
+    padding-top: .55rem;
+    margin-top: .55rem;
+}
 .aamazon .copy-reference, .aamazon .item-list {
     border-radius: var(--bs-border-radius);
     background-color: var(--bs-tertiary-bg);

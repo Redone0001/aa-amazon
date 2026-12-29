@@ -8,7 +8,7 @@ from django.test import Client
 
 from aamazon.forms import ListingForm, TermsForm
 from aamazon.models import Listing, MarketSettings, Order, Status
-from aamazon.templatetags.aamazon import duration, exact_isk, isk
+from aamazon.templatetags.aamazon import contract_isk, duration, exact_isk, isk
 
 from .helpers import add_character, path, pilot
 
@@ -80,7 +80,27 @@ def test_precise_price_and_edit(amount, scale, expected):
     assert isk(1250000000) == "1.25 B ISK"
     assert isk(12300000) == "12.3 M ISK"
     assert exact_isk(Decimal("1000.05")) == "1,000.05 ISK"
+    assert contract_isk(Decimal(expected)) == expected
     assert duration(24) == "1 day" and duration(7) == "7 hours"
+
+
+def test_contract_copy_uses_chosen_alt_and_saved_total(client, listing, buyer, seller):
+    alt = add_character(buyer, "Pilot O'Neil", 99002001)
+    listing.price = Decimal("123456789.02")
+    listing.save()
+    client.force_login(buyer)
+    values = checkout(client, listing, buyer, recipient=alt.character_id, quantity="3")
+    client.post(path("checkout", listing.pk), values)
+    order = Order.objects.get()
+    listing.price = Decimal("1000")
+    listing.save()
+    client.force_login(seller)
+    for url in (path("orders"), path("order", order.pk)):
+        html = client.get(url).content.decode()
+        assert 'data-copy="Pilot O&#x27;Neil"' in html
+        assert 'data-copy="370370367.06"' in html
+        assert 'data-copy="3000"' not in html
+    assert f'data-copy="{order.reference}"' in html
 
 
 @pytest.mark.parametrize(

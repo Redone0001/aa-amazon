@@ -39,20 +39,24 @@
             <tr>
                 <td>{% include "aamazon/product.html" with item=order %}</td>
                 {% if desk %}
-                    <td data-field="Recipient">{{ order.recipient_name }}</td>
+                    <td data-field="Recipient">{% include "aamazon/name.html" with name=order.recipient_name label="Copy recipient name" only %}</td>
                     <td data-field="Destination">{{ order.location }}</td>
                     <td data-field="Requested (UTC)">{{ order.created_at|utc|date:"j M Y, H:i" }}</td>
                 {% else %}
                     <td data-field="Trading with"><div>
                         {% if order.buyer_id == user.pk %}
-                            {{ order.seller_name|default:"Unassigned" }}<div class="small text-body-secondary">Purchase</div>
+                            {% include "aamazon/name.html" with name=order.seller_name label="Copy seller name" only %}<div class="small text-body-secondary">Purchase</div>
                         {% else %}
-                            {{ order.recipient_name }}<div class="small text-body-secondary">Sale</div>
+                            {% include "aamazon/name.html" with name=order.recipient_name label="Copy recipient name" only %}<div class="small text-body-secondary">Sale</div>
                         {% endif %}
                     </div></td>
                     <td data-field="Status">{% include "aamazon/status.html" %}</td>
                     <td data-field="Due (UTC)">{% if order.due_at %}{{ order.due_at|utc|date:"j M Y, H:i" }}{% else %}—{% endif %}</td>
-                    <td data-field="Total" class="text-end fw-bold money">{% if order.unit_price %}{{ order.total|isk }}{% else %}—{% endif %}</td>
+                    <td data-field="Total" class="text-end fw-bold money">
+                        {% if order.unit_price %}
+                            <span class="copy-value">{{ order.total|isk }}{% include "aamazon/copy.html" with value=order.total|contract_isk label="Copy exact total" only %}</span>
+                        {% else %}—{% endif %}
+                    </td>
                 {% endif %}
                 <td class="text-end"><a href="{% url 'aamazon:order' order.pk %}" class="btn btn-sm btn-primary">{% if desk %}Quote{% else %}View{% endif %}</a></td>
             </tr>

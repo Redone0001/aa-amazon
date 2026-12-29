@@ -23,6 +23,12 @@ def exact_isk(value):
 
 
 @register.filter
+def contract_isk(value):
+    """Unlocalized decimal text for the price field in EVE."""
+    return f"{value:.2f}".removesuffix(".00")
+
+
+@register.filter
 def duration(hours):
     if hours and hours % 24 == 0:
         days = hours // 24

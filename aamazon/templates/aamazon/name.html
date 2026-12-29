@@ -1,0 +1,5 @@
+{% if name %}
+    <span class="copy-value"><span>{{ name }}</span>{% include "aamazon/copy.html" with value=name label=label only %}</span>
+{% else %}
+    Unassigned
+{% endif %}

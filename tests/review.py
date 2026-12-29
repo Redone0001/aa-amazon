@@ -140,6 +140,11 @@ def test_market_theme(live_server, settings, theme, width, height):
                 viewport={"width": width, "height": height}, user_agent=MOBILE if mobile else None
             )
             context.route("**/*", lambda route: route_assets(route, live_server.url, logo))
+            context.add_init_script("""
+                Object.defineProperty(navigator, "clipboard", {value: {
+                    writeText: async value => { window.copiedValue = value; }
+                }});
+            """)
             context.add_cookies([{"name": "sessionid", "value": key, "url": live_server.url}])
             tab = context.new_page()
             tab.set_default_timeout(7000)
@@ -153,6 +158,13 @@ def test_market_theme(live_server, settings, theme, width, height):
             response = page.goto(live_server.url + path(route, *args))
             assert response.status == 200
             page.wait_for_selector(".aamazon")
+
+        def copy_value(label, expected, scope=".aamazon"):
+            page.evaluate("window.copiedValue = null")
+            button = page.locator(scope).get_by_role("button", name=label, exact=True).first
+            button.click()
+            assert page.evaluate("window.copiedValue") == expected
+            assert button.locator(".fa-check").count() == 1
 
         def capture(name):
             page.wait_for_load_state("load")
@@ -206,6 +218,7 @@ def test_market_theme(live_server, settings, theme, width, height):
 
         visit("market")
         capture("market")
+        copy_value("Copy seller name", "Rhea Kestrel")
         visit("new")
         page.locator("#id_title").fill("Scimitar · Shield logistics")
         page.locator("#id_location").fill("Jita IV – Moon 4")
@@ -224,11 +237,19 @@ def test_market_theme(live_server, settings, theme, width, height):
         page.locator("#id_quantity").fill("2")
         assert "470 M ISK" in page.locator("[data-unit-price]").inner_text()
         capture("checkout")
+        copy_value("Copy recipient name", "Iris Vale")
+        copy_value("Copy exact total", "470000000")
+        page.locator("#id_quantity").fill("")
+        assert page.get_by_role("button", name="Copy exact total").is_disabled()
+        page.locator("#id_quantity").fill("3")
+        copy_value("Copy exact total", "705000000")
+        page.locator("#id_quantity").fill("2")
         page.get_by_role("button", name="Place order").click()
         page.get_by_text("Order placed.", exact=False).first.wait_for()
         url = page.url
         visit("orders")
         capture("orders")
+        copy_value("Copy exact total", "470000000")
         visit("order", sent.pk)
         capture("sent")
         visit("import")
@@ -256,6 +277,16 @@ def test_market_theme(live_server, settings, theme, width, height):
         page = login(rhea)
         page.goto(url)
         capture("delivery")
+        reference = page.locator(".aamazon h2").first.inner_text()
+        copy_value("Copy recipient name", "Iris Vale", ".copy-reference")
+        copy_value("Copy exact total", "470000000", ".copy-reference")
+        copy_value("Copy contract title", reference, ".copy-reference")
+        page.evaluate("""() => {
+            navigator.clipboard.writeText = async () => { throw Error("blocked"); };
+            window.prompt = (label, text) => { window.fallbackValue = text; };
+        }""")
+        page.locator(".copy-reference").get_by_role("button", name="Copy exact total").click()
+        assert page.evaluate("window.fallbackValue") == "470000000"
         page.get_by_role("button", name="Request buyer confirmation").click()
         page.get_by_text("Waiting for the buyer", exact=False).wait_for()
         page = buyer_page

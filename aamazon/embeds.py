@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.urls import reverse
 
-from .templatetags.aamazon import duration, exact_isk, isk
+from .templatetags.aamazon import contract_isk, duration, exact_isk, isk
 
 BLUE = 0x4285DE
 TEAL = 0x16A085
@@ -27,7 +27,7 @@ class Notice(Enum):
         "Order placed",
         BLUE,
         "Your order is with the seller. Watch for a private contract or arrange a direct trade.",
-        "Deliver to the character below. Use the reference as the full contract title, or arrange a direct trade.",
+        "Create a private item exchange in EVE with the values below, or arrange a direct trade.",
     )
     REQUESTED = (
         "Import requested",
@@ -111,6 +111,13 @@ def plain(value):
     return re.sub(r"([\\`*_~|\[\]<>@])", r"\\\1", text) or "—"
 
 
+def copy_block(value):
+    """Keep the text inside each Discord code block ready to paste verbatim."""
+    if "`" in value or not value.isprintable():
+        return plain(value)
+    return f"```\n{value}\n```"
+
+
 def absolute_url(path):
     base = (getattr(settings, "SITE_URL", "") or "").rstrip("/")
     try:
@@ -133,6 +140,7 @@ def absolute_url(path):
 def message_payload(event, kind, *, buyer):
     order = event.order
     released = not buyer and kind in (Notice.QUOTE_DECLINED, Notice.RETRACTED)
+    sending = not buyer and kind in (Notice.PLACED, Notice.ACCEPTED, Notice.REOPENED)
     item = plain(order.title)
     if order.quantity > 1:
         item += f" × {order.quantity:,}"
@@ -141,15 +149,20 @@ def message_payload(event, kind, *, buyer):
     def field(name, value, inline=True):
         fields.append({"name": name, "value": value, "inline": inline})
 
-    if order.total is not None:
+    if sending:
+        field("Assign to", copy_block(order.recipient_name), False)
+        field(f"You receive · {isk(order.total)}", copy_block(contract_isk(order.total)), False)
+        field("Contract title", copy_block(order.reference), False)
+    elif order.total is not None:
         total = exact_isk(order.total)
         compact = isk(order.total)
         field("Total", f"**{compact}**" + (f"\n{total}" if compact != total else ""))
     if not released:
         if buyer and order.seller_name:
             field("Importer" if order.is_import else "Seller", plain(order.seller_name))
-        field("Recipient" if buyer else "Deliver to", plain(order.recipient_name))
-        field("Location", plain(order.location), False)
+        if not sending:
+            field("Recipient" if buyer else "Deliver to", plain(order.recipient_name))
+        field("Location", plain(order.location), sending)
 
     if kind is Notice.QUOTED:
         field("Delivery after acceptance", duration(order.delivery_hours))
@@ -162,7 +175,8 @@ def message_payload(event, kind, *, buyer):
         field("Completed", f"<t:{int(order.completed_at.timestamp())}:f>")
     if order.contract_id:
         field("Contract ID", f"`{order.contract_id}`")
-    field("Order reference", f"`{order.reference}`")
+    if not sending:
+        field("Order reference", f"`{order.reference}`")
 
     side = "Purchase" if buyer else ("Import" if order.is_import else "Sale")
     embed = {

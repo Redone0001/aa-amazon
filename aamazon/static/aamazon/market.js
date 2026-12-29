@@ -19,14 +19,28 @@
         scale.addEventListener("change", update);
         update();
     }
+    const updateCopy = (field, value) => {
+        const button = field.closest(".copy-value").querySelector("[data-copy]");
+        button.dataset.copy = value;
+        button.disabled = !value;
+    };
+    const recipient = market.querySelector("select[name=recipient]");
+    if (recipient) {
+        const update = () => updateCopy(recipient, recipient.selectedOptions[0]?.textContent.trim() || "");
+        recipient.addEventListener("change", update);
+        update();
+    }
     const total = market.querySelector("[data-unit-price]");
     if (total) {
         const quantity = total.closest("form").elements.quantity;
+        const unitCents = Math.round(Number(total.dataset.unitPrice) * 100);
         const update = () => {
-            const value = Number(total.dataset.unitPrice) * quantity.valueAsNumber;
-            const valid = value > 0 && quantity.validity.valid;
+            const cents = unitCents * quantity.valueAsNumber;
+            const value = cents / 100;
+            const valid = cents > 0 && cents <= 999999999999999 && quantity.validity.valid;
             total.querySelector("strong").textContent = valid ? short(value) : "—";
             total.querySelector("span").textContent = valid && value >= 1e6 ? exact(value) : "";
+            updateCopy(total, valid ? value.toFixed(2).replace(/\.00$/, "") : "");
         };
         quantity.addEventListener("input", update);
         update();
@@ -35,14 +49,25 @@
         const question = event.submitter?.dataset.confirm;
         if (question && !window.confirm(question)) event.preventDefault();
     });
-    const copy = market.querySelector("[data-copy]");
-    copy?.addEventListener("click", async () => {
+    const status = market.querySelector("[data-copy-status]");
+    market.addEventListener("click", async event => {
+        const button = event.target.closest("button[data-copy]");
+        if (!button?.dataset.copy || button.disabled) return;
+        const value = button.dataset.copy;
         try {
-            await navigator.clipboard.writeText(copy.dataset.copy);
-            copy.textContent = "Copied";
+            await navigator.clipboard.writeText(value);
         } catch {
-            window.getSelection().selectAllChildren(copy.previousElementSibling);
-            copy.textContent = "Selected";
+            window.prompt("Copy this value", value);
+            return;
         }
+        status.textContent = "Copied " + value;
+        const icon = button.querySelector("i");
+        icon.classList.replace("fa-copy", "fa-check");
+        button.classList.add("copied");
+        clearTimeout(button.copyTimer);
+        button.copyTimer = setTimeout(() => {
+            button.classList.remove("copied");
+            icon.classList.replace("fa-check", "fa-copy");
+        }, 1500);
     });
 })();

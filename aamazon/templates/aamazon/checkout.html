@@ -11,7 +11,7 @@
             {% if item %}
                 {% include "aamazon/product.html" %}
                 <dl class="facts mt-4">
-                    <dt>Seller</dt><dd>{{ item.seller_name }}</dd>
+                    <dt>Seller</dt><dd>{% include "aamazon/name.html" with name=item.seller_name label="Copy seller name" only %}</dd>
                     <dt>Location</dt><dd>{{ item.location }}</dd>
                     <dt>Unit price</dt><dd>{{ item.price|exact_isk }}</dd>
                     <dt>Estimated delivery</dt><dd>{{ item.delivery_hours|duration }}</dd>
@@ -29,15 +29,24 @@
         </section>
         <section class="market-panel">
             <h3 class="h5 fw-bold mb-3">{% if item %}Your order{% else %}Delivery details{% endif %}</h3>
-            {% bootstrap_field form.recipient %}
+            <div class="mb-3">
+                <label class="form-label" for="{{ form.recipient.id_for_label }}">{{ form.recipient.label }}</label>
+                <div class="copy-value d-flex">
+                    <div class="flex-grow-1">{% bootstrap_field form.recipient show_label="skip" wrapper_class="" %}</div>
+                    {% include "aamazon/copy.html" with label="Copy recipient name" only %}
+                </div>
+            </div>
             {% if item %}{% bootstrap_field form.quantity %}{% endif %}
             {% bootstrap_field form.note %}
             {% if item %}
                 <div class="border-top pt-3 mb-3 d-flex align-items-baseline justify-content-between gap-2 flex-wrap">
                     <span class="fw-bold">Total</span>
-                    <output class="text-end" data-unit-price="{{ item.price|unlocalize }}" aria-live="polite">
-                        <strong class="fs-5">{{ item.price|isk }}</strong><br><span class="small text-body-secondary">{{ item.price|exact_isk }}</span>
-                    </output>
+                    <div class="copy-value">
+                        <output class="text-end" data-unit-price="{{ item.price|unlocalize }}" aria-live="polite">
+                            <strong class="fs-5">{{ item.price|isk }}</strong><br><span class="small text-body-secondary">{{ item.price|exact_isk }}</span>
+                        </output>
+                        {% include "aamazon/copy.html" with label="Copy exact total" only %}
+                    </div>
                 </div>
                 <p class="small text-body-secondary">The seller has {{ item.delivery_hours|duration }} to deliver. You can withdraw an unfulfilled order {{ policy.withdrawal_grace_hours|duration }} after that estimate.</p>
             {% else %}

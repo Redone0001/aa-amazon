@@ -39,6 +39,8 @@ a:hover {text-decoration:underline}
 .row {display:grid; grid-template-columns:repeat(var(--n),minmax(0,1fr)); gap:10px}
 .name {margin-bottom:3px}
 code,.date {background:#232428; border-radius:4px; padding:1px 3px; font-size:.94em}
+.copy-block {display:flex; align-items:center; justify-content:space-between; gap:8px; background:#232428; border-radius:5px; padding:5px 8px; border:1px solid #1b1c20}
+.copy-block button {font-size:12px; height:26px; width:auto; padding:0 8px; border-radius:5px; color:#d5d9de; background:#303237}
 .date {background:#45474f}
 .meta {color:#dcdee5; margin-top:14px}
 .action {margin-top:8px; background:#454752; border:1px solid #53555e; font-weight:550; color:white; padding:7px 14px; font-size:14px; border-radius:6px; gap:8px; width:fit-content}
@@ -109,6 +111,24 @@ function element(tag, text, cls) {
     return node;
 }
 function formatted(node, value, now) {
+    if (value.startsWith('```\n') && value.endsWith('\n```')) {
+        const text = value.slice(4,-4);
+        const block = element('div',null,'copy-block');
+        const copy = element('button','Copy');
+        copy.setAttribute('aria-label','Copy ' + node.firstElementChild.textContent);
+        copy.onclick = async () => {
+            try {
+                await navigator.clipboard.writeText(text);
+                copy.textContent = 'Copied';
+                setTimeout(() => {copy.textContent = 'Copy'}, 1500);
+            } catch {
+                window.prompt('Copy this value',text);
+            }
+        };
+        block.append(element('code',text),copy);
+        node.append(block);
+        return;
+    }
     for (const token of value.split(/(\*\*.*?\*\*|\x60[^\x60]+\x60|<t:\d+:[fR]>|\n)/)) {
         if (token.startsWith('**')) node.append(element('strong',token.slice(2,-2)));
         else if (token.startsWith('\x60')) node.append(element('code',token.slice(1,-1)));

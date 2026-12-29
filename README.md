@@ -6,16 +6,16 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Use the theme switch in either gallery to compare the same screen in Darkly and Flatly. Version 0.2.1 improves the contrast of headers, icons, status labels, buttons, ship fittings and contract references in Darkly. The styles are scoped to AAmazon. Upgrading from 0.2.0 only needs the normal package update, static file collection and process reload.
+Use the theme switch in either gallery to compare the same screen in Darkly and Flatly. Version 0.2.2 adds copy buttons for character names, totals and contract details. Upgrading from 0.2.1 only requires the package update, static file collection and process reload.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.2.1-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.2.2-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.2.1) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.2.2) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.2.1/aa_amazon-0.2.1-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.2.2/aa_amazon-0.2.2-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -84,6 +84,12 @@ Both participants receive their own copy, including the person who took the acti
 | Import withdrawn | Buyer and any assigned importer |
 | ESI detects a contract, completion or reopening | Buyer and seller, with the contract ID and expiry when relevant |
 | Direct trade reported or receipt confirmed | Buyer and seller. The buyer can open **Review delivery** before confirming in AA. |
+
+### Copying contract details
+
+When a seller receives an order, an accepted import quote or a reopened order, the DM shows **Assign to**, **You receive** and **Contract title** as three separate code blocks. Use [Discord’s Copy Code control](https://discord.com/blog/discord-patch-notes-april-3-2025) where available or select the value manually. Create the private item exchange in EVE. The order link remains available for checking the complete fit, item list or buyer’s note.
+
+The [seller’s order page](docs/screenshots/darkly/delivery.png) includes the same three values with individual copy buttons. Prices copy as exact decimal amounts without thousands separators, abbreviations or currency text. For example, two ships at 235 M ISK each copy as `470000000`. If clipboard access is blocked, the browser shows the value for manual copying.
 
 ### Delivery and troubleshooting
 

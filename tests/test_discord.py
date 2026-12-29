@@ -1,3 +1,4 @@
+from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
@@ -53,9 +54,37 @@ def test_embed_plain_values_and_button(order, settings):
     assert "Fitted for logistics" not in str(payload)
     assert "× 2" in embed["description"]
     assert "250 M ISK" in str(embed)
-    assert "250,000,000 ISK" in str(embed)
+    assert embed["fields"][1]["value"] == "```\n250000000\n```"
+    assert "250,000,000 ISK" in str(message_payload(event, Notice.PLACED, buyer=True))
     assert order.reference in str(embed)
     assert f"<t:{int(order.due_at.timestamp())}:R>" in str(embed)
+
+
+@pytest.mark.parametrize("kind", [Notice.PLACED, Notice.ACCEPTED, Notice.REOPENED])
+def test_seller_receives_three_independent_contract_values(order, kind):
+    event = order.events.get()
+    event.order.recipient_name = "Iris O'Vale"
+    event.order.unit_price = Decimal("125000000.05")
+    if kind == Notice.ACCEPTED:
+        event.order.category = "import"
+    seller = message_payload(event, kind, buyer=False)["embeds"][0]
+    fields = seller["fields"]
+    assert [f["value"] for f in fields if f["value"].startswith("```")] == [
+        "```\nIris O'Vale\n```",
+        "```\n250000000.10\n```",
+        f"```\n{order.reference}\n```",
+    ]
+    assert all(not f["inline"] for f in fields[:3])
+    assert "```" not in str(message_payload(event, kind, buyer=True))
+    assert "```" not in str(message_payload(event, Notice.QUOTED, buyer=False))
+
+
+def test_code_block_does_not_allow_markdown_injection(order):
+    event = order.events.get()
+    event.order.recipient_name = "Eve\n``` @everyone"
+    payload = message_payload(event, Notice.PLACED, buyer=False)
+    assert "```" not in payload["embeds"][0]["fields"][0]["value"]
+    assert payload["allowed_mentions"] == {"parse": []}
 
 
 @pytest.mark.parametrize(

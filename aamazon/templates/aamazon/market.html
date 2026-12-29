@@ -36,7 +36,7 @@
             {% if manage %}
                 <td data-field="Status">{% if item.active %}<span class="order-state state-completed">Active</span>{% else %}<span class="order-state">Paused</span>{% endif %}</td>
             {% else %}
-                <td data-field="Seller">{{ item.seller_name }}</td>
+                <td data-field="Seller">{% include "aamazon/name.html" with name=item.seller_name label="Copy seller name" only %}</td>
             {% endif %}
             <td data-field="Location">{{ item.location }}</td>
             <td data-field="Delivery"><span class="text-nowrap"><i class="fa-solid fa-clock text-body-secondary me-1"></i>{{ item.delivery_hours|duration }}</span></td>
