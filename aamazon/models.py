@@ -83,6 +83,24 @@ class ImporterRegistration(models.Model):
         ).exclude(user_id=event.order.buyer_id)
 
 
+class SeedingTeam(models.Model):
+    """Public seller identity for a shared catalogue."""
+
+    name = models.CharField(max_length=80, unique=True)
+    group = models.OneToOneField(
+        "auth.Group",
+        null=True,
+        on_delete=models.SET_NULL,
+        help_text="Members need AAmazon basic access and seller permission. The team name is public.",
+    )
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
 class CurrentListings(models.Manager):
     """Keep retired listings out of all storefront, editing and checkout queries."""
 
@@ -91,7 +109,8 @@ class CurrentListings(models.Manager):
 
 
 class Listing(models.Model):
-    seller = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    seller = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.CASCADE)
+    team = models.ForeignKey(SeedingTeam, null=True, on_delete=models.PROTECT)
     title = models.CharField(max_length=120)
     category = models.CharField(max_length=12, choices=Category)
     description = models.TextField(blank=True, max_length=10000)
@@ -121,7 +140,12 @@ class Listing(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(price__gt=0, delivery_hours__gt=0), name="aamazon_positive_terms"
-            )
+            ),
+            models.CheckConstraint(
+                condition=models.Q(seller__isnull=False, team__isnull=True)
+                | models.Q(seller__isnull=True, team__isnull=False),
+                name="aamazon_one_listing_owner",
+            ),
         ]
 
     def __str__(self):
@@ -129,6 +153,8 @@ class Listing(models.Model):
 
     @property
     def seller_name(self):
+        if self.team_id:
+            return self.team.name
         return self.seller.profile.main_character.character_name
 
     @property
@@ -175,6 +201,9 @@ class Order(models.Model):
         settings.AUTH_USER_MODEL, related_name="aamazon_sales", null=True, on_delete=models.SET_NULL
     )
     seller_name = models.CharField(max_length=254, blank=True)
+    # Snapshot the team independently of the listing and the pilot fulfilling this order.
+    team = models.ForeignKey(SeedingTeam, null=True, on_delete=models.PROTECT)
+    claimed_at = models.DateTimeField(null=True)
     recipient_id = models.PositiveBigIntegerField()
     recipient_name = models.CharField(max_length=254)
     listing = models.ForeignKey(Listing, null=True, on_delete=models.SET_NULL)
@@ -234,6 +263,20 @@ class Order(models.Model):
     @property
     def is_live(self):
         return self.status in (Status.OPEN, Status.SENT)
+
+    @property
+    def needs_seeder(self):
+        return bool(self.team_id and not self.seller_id and self.status == Status.OPEN)
+
+    @property
+    def can_return_to_team(self):
+        return bool(
+            self.team_id
+            and self.seller_id
+            and self.status == Status.OPEN
+            and not self.confirmation_requested
+            and not self.contract_id
+        )
 
     @property
     def can_withdraw(self):

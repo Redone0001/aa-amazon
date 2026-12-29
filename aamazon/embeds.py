@@ -29,6 +29,24 @@ class Notice(Enum):
         "Your order is with the seller. Watch for a private contract or arrange a direct trade.",
         "Create a private item exchange in EVE with the values below, or arrange a direct trade.",
     )
+    TEAM_ORDER = (
+        "Team order placed",
+        BLUE,
+        "Your stock is reserved. The team has been asked to assign a seeder.",
+        "Claim this order in the team queue before arranging delivery.",
+    )
+    CLAIMED = (
+        "Team order claimed",
+        TEAL,
+        "A seeder has taken your order. The original delivery deadline still applies.",
+        "You claimed this order. Use the details below for a private contract or arrange a direct trade.",
+    )
+    RETURNED = (
+        "Order returned to team",
+        AMBER,
+        "Another seeder can now claim your order. Your reservation and delivery deadline are unchanged.",
+        "This order is available again. Claim it before arranging delivery.",
+    )
     REQUESTED = (
         "Import requested",
         PURPLE,
@@ -141,7 +159,13 @@ def message_payload(event, kind, *, buyer):
     order = event.order
     invitation = not buyer and kind is Notice.REQUESTED
     released = not buyer and kind in (Notice.QUOTE_DECLINED, Notice.RETRACTED)
-    sending = not buyer and kind in (Notice.PLACED, Notice.ACCEPTED, Notice.REOPENED)
+    seeding = not buyer and kind in (Notice.TEAM_ORDER, Notice.RETURNED)
+    sending = not buyer and kind in (
+        Notice.PLACED,
+        Notice.ACCEPTED,
+        Notice.REOPENED,
+        Notice.CLAIMED,
+    )
     item = plain(order.title)
     if order.quantity > 1:
         item += f" × {order.quantity:,}"
@@ -159,11 +183,13 @@ def message_payload(event, kind, *, buyer):
         compact = isk(order.total)
         field("Total", f"**{compact}**" + (f"\n{total}" if compact != total else ""))
     if not released:
+        if order.team_id:
+            field("Seeding team", plain(order.team.name))
         if buyer and order.seller_name:
             field("Importer" if order.is_import else "Seller", plain(order.seller_name))
         if invitation:
             field("Request", "Janice appraisal" if order.janice_url else "Item list")
-        elif not sending:
+        elif not sending and not seeding:
             field("Recipient" if buyer else "Deliver to", plain(order.recipient_name))
         field("Destination" if invitation else "Location", plain(order.location), sending)
 
@@ -191,7 +217,10 @@ def message_payload(event, kind, *, buyer):
         "footer": {"text": plain(settings.SITE_NAME)[:100] or "Alliance Auth"},
         "timestamp": event.created_at.isoformat(),
     }
-    if released:
+    if seeding:
+        path = reverse("aamazon:team", args=[order.team_id]) + f"?q={order.reference}"
+        label = "Open team queue"
+    elif released:
         path, label = reverse("aamazon:desk"), "Open import desk"
     elif invitation:
         path, label = reverse("aamazon:review_request", args=[order.pk]), "Review request"

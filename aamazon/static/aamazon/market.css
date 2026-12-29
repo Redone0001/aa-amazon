@@ -42,6 +42,21 @@
     overflow: hidden;
 }
 .aamazon .market-panel { padding: clamp(1rem, 2cqi, 1.75rem); }
+.aamazon .team-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1rem;
+    padding: 1rem;
+    border-radius: var(--bs-border-radius-lg);
+    background: var(--bs-tertiary-bg);
+}
+.aamazon .team-heading .btn { display: grid; align-items: center; }
+@container market (max-width: 39rem) {
+    .aamazon .team-heading nav { width: 100%; }
+    .aamazon .team-heading .btn { flex: 1; padding-inline: .3rem; }
+}
 .aamazon .delete-panel { max-width: 35rem; }
 .aamazon .delete-panel .btn-danger { --bs-btn-bg: #b73530; --bs-btn-border-color: #b73530; --bs-btn-hover-bg: #972b27; }
 [data-theme="flatly"] .aamazon .delete-link { --bs-btn-color: #b73530; --bs-btn-hover-bg: #b73530; }
@@ -54,6 +69,7 @@
 .aamazon .market-results :is(th, td) { padding: .85rem 1rem; }
 @container market (width > 56rem) {
     .aamazon .market-results td:first-child { width: 30%; }
+    .aamazon .market-results .team-queue td:first-child { width: 37%; }
     .aamazon .market-results td:last-child { width: 1%; }
 }
 .aamazon .market-results td:last-child .btn { min-width: 4.5rem; }

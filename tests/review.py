@@ -7,12 +7,13 @@ from urllib.parse import urlparse
 
 import pytest
 from django.apps import apps
+from django.contrib.auth.models import Group
 from django.contrib.staticfiles import finders
 from django.test import Client
 from playwright.sync_api import sync_playwright
 
 from aamazon import contracts, orders
-from aamazon.models import Listing, MarketSettings, order_reference
+from aamazon.models import Listing, MarketSettings, SeedingTeam, order_reference
 
 from .helpers import contract_for, path, pilot, token_for
 
@@ -146,6 +147,11 @@ def test_market_theme(live_server, settings, theme, width, height):
     settings.DEFAULT_THEME = f"allianceauth.theme.{theme}.auth_hooks.{theme.title()}ThemeHook"
     screenshots = SCREENSHOTS / "darkly" if theme == "darkly" else SCREENSHOTS
     main, seller, listing, open_request, request, sent = demo()
+    teammate = pilot("Nova Fields", 90000106, "basic_access", "sell")
+    group = Group.objects.create(name="Logistics staff")
+    team = SeedingTeam.objects.create(name="Aurora Logistics", group=group)
+    group.user_set.add(seller, teammate)
+    nova = session(teammate)
     iris, rhea = session(main), session(seller)
     logo = [finders.find(f"allianceauth/icons/favicon-{px}x{px}.png") for px in (96, 32)]
     screenshots.mkdir(exist_ok=True, parents=True)
@@ -392,5 +398,60 @@ def test_market_theme(live_server, settings, theme, width, height):
         capture("receipt")
         page.get_by_role("button", name="Confirm receipt").click()
         page.get_by_text("Buyer confirmed receipt manually.", exact=True).wait_for()
+
+        # A seeder creates an offer. Another member manages the same units.
+        seeder = page = login(nova)
+        visit("market")
+        page.get_by_role("link", name="Team seeding").click()
+        page.get_by_role("link", name="New team listing").click()
+        assert page.locator("#id_team").input_value() == str(team.pk)
+        page.locator("#id_title").fill("Basilisk · Fleet logistics")
+        page.locator("#id_location").fill("Jita IV – Moon 4")
+        page.locator("#id_description").fill("Fleet fit with two spare sets of drones.")
+        page.locator("#id_amount").fill("248")
+        page.locator("#id_duration").fill("4")
+        page.locator("#id_stock").fill("12")
+        capture("team-new")
+        page.get_by_role("button", name="Publish listing").click()
+        page.get_by_role("link", name="Edit", exact=True).wait_for()
+        page = login(rhea)
+        visit("team_listings", team.pk)
+        page.get_by_role("link", name="Edit", exact=True).click()
+        page.locator("#id_stock").fill("10")
+        page.get_by_role("button", name="Save changes").click()
+        page.get_by_text("10 available", exact=False).wait_for()
+        page = buyer_page
+        visit("market")
+        page.locator("input[name=q]").fill(team.name)
+        page.get_by_role("button", name="Search", exact=True).click()
+        page.get_by_role("link", name="Order", exact=True).click()
+        checkout_url = page.url
+        for quantity in (3, 2):
+            page.goto(checkout_url)
+            page.locator("#id_quantity").fill(str(quantity))
+            page.get_by_role("button", name="Place order").click()
+            page.get_by_text("Waiting for a seeder").wait_for()
+        capture("team-order")
+        page = seeder
+        visit("team", team.pk)
+        page.get_by_role("button", name="Claim AA-").first.click()
+        page.get_by_text("Send an item exchange").wait_for()
+        page = login(rhea)
+        visit("team", team.pk)
+        assert page.get_by_role("button", name="Claim AA-").count() == 1
+        assert "Iris Vale" not in page.locator(".market-results").inner_text()
+        capture("team-queue")
+        page.get_by_role("link", name="Shared listings").click()
+        page.get_by_text("5 available", exact=False).wait_for()
+        capture("team-listings")
+        page.get_by_role("link", name="Team summary").click()
+        assert "5 units" in page.locator(".sales-totals").inner_text()
+        page.locator(".sales-table .sales-open a").first.click()
+        page.locator(".market-results tbody tr").first.wait_for()
+        assert page.locator(".market-results tbody tr").count() == 2
+        page.get_by_role("button", name="Claim AA-").click()
+        page.get_by_text("Send an item exchange").wait_for()
+        page.get_by_role("button", name="Return to team").click()
+        page.get_by_text("Unclaimed", exact=True).wait_for()
         assert not errors, errors
         browser.close()

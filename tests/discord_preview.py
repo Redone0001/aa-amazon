@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from aamazon.embeds import Notice, message_payload, restock_payload
-from aamazon.models import Listing, Order, OrderEvent, Status
+from aamazon.models import Listing, Order, OrderEvent, SeedingTeam, Status
 
 WHEN = datetime(2026, 12, 29, 13, 30, tzinfo=UTC)
 
@@ -44,6 +44,10 @@ def example(kind, when=WHEN):
         order.unit_price = 156000000 if importing else 235000000
         order.delivery_hours = 24 if importing else 6
         order.due_at = when + timedelta(hours=order.delivery_hours)
+    if kind in (Notice.TEAM_ORDER, Notice.RETURNED, Notice.CLAIMED):
+        order.team = SeedingTeam(pk=7, name="Aurora Logistics")
+        if kind != Notice.CLAIMED:
+            order.seller_name = ""
     if kind in (Notice.CONTRACT, Notice.COMPLETED):
         order.contract_id = 4100042
         order.contract_expiry = when + timedelta(days=7)

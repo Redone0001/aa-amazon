@@ -7,14 +7,14 @@ from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.crypto import salted_hmac
 from django.views.decorators.http import require_http_methods, require_POST
 from esi.decorators import token_required
 from kombu.exceptions import OperationalError
 
-from . import contracts, discord, orders, preferences, sales
+from . import contracts, discord, orders, preferences, sales, teams
 from .forms import ImportForm, ListingForm, PurchaseForm, TermsForm
 from .models import (
     Category,
@@ -38,6 +38,21 @@ fulfiller = permissions_required(("aamazon.sell", "aamazon.import_goods"), raise
 
 
 def page(request, template, title, section, **context):
+    memberships = list(teams.for_user(request.user))
+    if memberships:
+        counts = dict(
+            Order.objects.filter(team__in=memberships, status=Status.OPEN, seller=None)
+            .exclude(buyer=request.user)
+            .order_by()
+            .values("team_id")
+            .annotate(waiting=Count("pk"))
+            .values_list("team_id", "waiting")
+        )
+        for membership in memberships:
+            membership.waiting = counts.get(membership.pk, 0)
+        context["user_teams"] = memberships
+        context["team_inbox"] = max(memberships, key=lambda group: group.waiting)
+        context["team_waiting"] = sum(counts.values())
     if request.user.has_perm("aamazon.import_goods"):
         context["import_count"] = unquoted(request.user).count()
     return render(
@@ -125,22 +140,39 @@ def unquoted(user):
 
 
 def listings():
-    return Listing.objects.select_related("seller__profile__main_character")
+    return Listing.objects.select_related("seller__profile__main_character", "team")
 
 
 def available(user):
     return (
         listings()
         .annotate(watching=Exists(StockWatch.objects.filter(listing_id=OuterRef("pk"), user=user)))
-        .filter(active=True, seller__is_active=True, seller__profile__main_character__isnull=False)
+        .filter(
+            Q(seller__is_active=True, seller__profile__main_character__isnull=False)
+            | Q(team_id__in=teams.trading_ids()),
+            active=True,
+        )
     )
 
 
+def listing_redirect(team_id):
+    if team_id:
+        return redirect("aamazon:team_listings", team_id)
+    return redirect("aamazon:listings")
+
+
 @access
-def market(request, manage=False):
+def market(request, manage=False, team_pk=None):
     if manage and not request.user.has_perm("aamazon.sell"):
         raise PermissionDenied
-    items = listings().filter(seller=request.user) if manage else available(request.user)
+    team = None
+    if team_pk is not None:
+        team = get_object_or_404(teams.for_user(request.user), pk=team_pk)
+        items = listings().filter(team=team)
+    elif manage:
+        items = listings().filter(seller=request.user)
+    else:
+        items = available(request.user).annotate(can_manage=teams.managed_by(request.user))
     query = request.GET.get("q", "").strip()[:120]
     category = request.GET.get("category", "")
     sort = request.GET.get("sort", "")
@@ -148,6 +180,7 @@ def market(request, manage=False):
         items = items.filter(
             Q(title__icontains=query)
             | Q(location__icontains=query)
+            | Q(team__name__icontains=query)
             | Q(seller__profile__main_character__character_name__icontains=query)
         )
     if category in Category.values:
@@ -157,8 +190,10 @@ def market(request, manage=False):
     return page(
         request,
         "market",
-        "My listings" if manage else "Marketplace",
-        "listings" if manage else "market",
+        team.name if team else ("My listings" if manage else "Marketplace"),
+        "team" if team else ("listings" if manage else "market"),
+        team=team,
+        team_tab="listings",
         items=paginate(request, items),
         manage=manage,
         q=query,
@@ -171,15 +206,22 @@ def market(request, manage=False):
 @seller_only
 @not_while_impersonating
 @transaction.atomic
-def edit_listing(request, pk=None):
+def edit_listing(request, pk=None, team_pk=None):
     item = (
-        get_object_or_404(Listing.objects.select_for_update(), pk=pk, seller=request.user)
+        get_object_or_404(
+            Listing.objects.select_for_update(), teams.managed_by(request.user), pk=pk
+        )
         if pk is not None
         else None
     )
+    choices = teams.for_user(request.user)
+    initial = ListingForm.initial_for(item) if item else {}
+    if team_pk is not None:
+        initial["team"] = get_object_or_404(choices, pk=team_pk)
     form = ListingForm(
         request.POST if request.method == "POST" else None,
-        initial=ListingForm.initial_for(item) if item else {},
+        initial=initial,
+        teams=None if item else choices,
     )
     if item and request.method == "POST":
         try:
@@ -194,11 +236,22 @@ def edit_listing(request, pk=None):
         except ValidationError as exc:
             messages.error(request, exc.message)
             return redirect("aamazon:edit", pk)
+    duplicate = None
+    if form.is_valid():
+        team = item.team if item else form.cleaned_data["team"]
+        if team:
+            # Serialize shared catalogue changes, even when two pilots create the first offer.
+            team = get_object_or_404(choices.select_for_update(), pk=team.pk)
+            duplicate = teams.matching_offer(team, form.cleaned_data, pk)
+            if duplicate:
+                form.add_error(
+                    "title", "This team already has the same offer. Update its stock instead."
+                )
     if form.is_valid():
         if item:
             item.revision += 1
         else:
-            item = Listing(seller=request.user)
+            item = Listing(team=team) if team else Listing(seller=request.user)
         for field in (
             "title",
             "category",
@@ -213,12 +266,14 @@ def edit_listing(request, pk=None):
         if pk:
             orders.stock_changed(item)
         messages.success(request, "Listing updated." if pk else "Listing published.")
-        return redirect("aamazon:listings")
+        return listing_redirect(item.team_id)
     return page(
         request,
         "listing",
         "Edit listing" if item else "New listing",
-        "listings",
+        "team" if team_pk or (item and item.team_id) else "listings",
+        team=item.team if item else initial.get("team"),
+        duplicate=duplicate,
         form=form,
         item=item,
     )
@@ -229,7 +284,9 @@ def edit_listing(request, pk=None):
 @require_POST
 @transaction.atomic
 def toggle_listing(request, pk):
-    item = get_object_or_404(Listing.objects.select_for_update(), pk=pk, seller=request.user)
+    item = get_object_or_404(
+        Listing.objects.select_for_update(), teams.managed_by(request.user), pk=pk
+    )
     try:
         orders.check_revision(item, request.POST.get("revision"))
     except ValidationError as exc:
@@ -245,7 +302,7 @@ def toggle_listing(request, pk):
             if item.active
             else "Listing paused. Existing orders are unchanged.",
         )
-    return redirect("aamazon:listings")
+    return listing_redirect(item.team_id)
 
 
 @seller_only
@@ -253,7 +310,7 @@ def toggle_listing(request, pk):
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def delete_listing(request, pk):
-    items = Listing.objects.filter(seller=request.user)
+    items = Listing.objects.filter(teams.managed_by(request.user))
     if request.method == "POST":
         items = items.select_for_update()
     item = get_object_or_404(items, pk=pk)
@@ -270,9 +327,15 @@ def delete_listing(request, pk):
             return redirect("aamazon:delete", pk)
         orders.remove_listing(item)
         messages.success(request, "Listing deleted. Existing orders are unchanged.")
-        return redirect("aamazon:listings")
+        return listing_redirect(item.team_id)
     return page(
-        request, "delete_listing", "Delete listing", "listings", item=item, open_orders=open_orders
+        request,
+        "delete_listing",
+        "Delete listing",
+        "team" if item.team_id else "listings",
+        item=item,
+        team=item.team,
+        open_orders=open_orders,
     )
 
 
@@ -282,18 +345,14 @@ def delete_listing(request, pk):
 @transaction.atomic
 def watch_stock(request, pk):
     item = get_object_or_404(Listing.objects.select_for_update(), pk=pk)
-    if item.seller_id == request.user.pk:
+    if teams.manages(item, request.user):
         raise PermissionDenied
     action = request.POST.get("action")
     if action == "unwatch":
         StockWatch.objects.filter(listing=item, user=request.user).delete()
         messages.success(request, "Stock alert cancelled.")
     elif action == "watch":
-        if (
-            not item.active
-            or not item.seller.is_active
-            or not item.seller.profile.main_character_id
-        ):
+        if not item.active or not teams.available(item):
             messages.info(request, "This listing is no longer available.")
             return redirect("aamazon:market")
         if not item.sold_out:
@@ -314,7 +373,7 @@ def watch_stock(request, pk):
 @not_while_impersonating
 def checkout(request, pk=None):
     item = get_object_or_404(available(request.user), pk=pk) if pk is not None else None
-    if item and item.seller_id == request.user.pk:
+    if item and teams.manages(item, request.user):
         raise PermissionDenied
     form_class = PurchaseForm if item else ImportForm
     form = form_class(
@@ -348,16 +407,76 @@ def checkout(request, pk=None):
 
 
 @seller_only
-def summary(request):
-    totals, rows = sales.summary(request.user)
+def team_queue(request, team_pk):
+    team = get_object_or_404(teams.for_user(request.user), pk=team_pk)
+    # Keep recipient names, notes and order history private until the order is claimed.
+    items = Order.objects.filter(team=team)
+    unclaimed = items.filter(status=Status.OPEN, seller=None).exclude(buyer=request.user).count()
+    status = request.GET.get("status", "pipeline")
+    if status == "unclaimed":
+        items = items.filter(status=Status.OPEN, seller=None).exclude(buyer=request.user)
+    elif status in sales.GROUPS:
+        items = items.filter(status__in=sales.GROUPS[status])
+    elif status in Status.values:
+        items = items.filter(status=status)
+    listing = request.GET.get("listing", "")
+    if listing.isascii() and listing.isdigit() and len(listing) <= 18:
+        items = items.filter(listing_id=listing)
+    else:
+        listing = ""
+    query = request.GET.get("q", "").strip()[:120]
+    if query:
+        items = items.filter(
+            Q(title__icontains=query)
+            | Q(reference__icontains=query)
+            | Q(seller_name__icontains=query)
+            | Q(location__icontains=query)
+        )
+    return page(
+        request,
+        "team",
+        team.name,
+        "team",
+        team=team,
+        team_tab="queue",
+        items=paginate(request, items.order_by("due_at", "pk")),
+        statuses=Status.choices,
+        status=status,
+        q=query,
+        listing=listing,
+        unclaimed=unclaimed,
+    )
+
+
+@seller_only
+@not_while_impersonating
+@require_POST
+def claim_order(request, team_pk, pk):
+    try:
+        orders.claim_order(request.user, team_pk, pk, request.POST.get("revision"))
+    except ValidationError as exc:
+        messages.error(request, exc.message)
+        return redirect("aamazon:team", team_pk)
+    messages.success(request, "Order claimed. You’re responsible for delivery.")
+    return redirect("aamazon:order", pk)
+
+
+@seller_only
+def summary(request, team_pk=None):
+    team = (
+        get_object_or_404(teams.for_user(request.user), pk=team_pk) if team_pk is not None else None
+    )
+    totals, rows = sales.summary(request.user, team=team)
     items = paginate(request, rows)
     for row in items:
-        row["cells"] = sales.breakdown(row)
+        row["cells"] = sales.breakdown(row, team=team)
     return page(
         request,
         "summary",
         "Sales summary",
-        "summary",
+        "team" if team else "summary",
+        team=team,
+        team_tab="summary",
         items=items,
         totals=totals,
         columns=sales.COLUMNS,
@@ -376,7 +495,7 @@ def order_list(request, desk=False):
             raise PermissionDenied
         items = unquoted(user).order_by("created_at", "pk")
     else:
-        items = Order.objects.filter(Q(buyer=user) | Q(seller=user))
+        items = Order.objects.select_related("team").filter(Q(buyer=user) | Q(seller=user))
         if role == "buyer":
             items = items.filter(buyer=user)
         elif role == "seller":
@@ -405,6 +524,7 @@ def order_list(request, desk=False):
     if query:
         items = items.filter(
             Q(title__icontains=query)
+            | Q(team__name__icontains=query)
             | Q(reference__icontains=query)
             | Q(recipient_name__icontains=query)
             | Q(seller_name__icontains=query)
@@ -486,12 +606,16 @@ def update_order(request, pk):
             return order_detail(request, pk, form=form)
         terms = form.cleaned_data
     try:
-        orders.change_order(request.user, pk, request.POST.get("revision"), action, terms)
+        order = orders.change_order(request.user, pk, request.POST.get("revision"), action, terms)
     except ValidationError as exc:
         messages.error(request, exc.message)
     else:
         messages.success(request, "Order updated.")
         if action == "release":
+            return redirect("aamazon:orders")
+        if action == "return_to_team":
+            if teams.for_user(request.user).filter(pk=order.team_id).exists():
+                return redirect("aamazon:team", order.team_id)
             return redirect("aamazon:orders")
     return redirect("aamazon:order", pk)
 

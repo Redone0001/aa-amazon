@@ -3,7 +3,7 @@
     <span class="product-icon product-{{ item.category }}"><i class="fa-solid fa-{{ item.category|category_icon }}" aria-hidden="true"></i></span>
     <div>
         <div class="fw-bold">
-            {% if show_stock and item.sold_out and item.seller_id != user.pk %}
+            {% if show_stock and item.sold_out and not manage and not item.can_manage and not team and item.seller_id != user.pk %}
                 <a class="text-reset" href="{% url 'aamazon:checkout' item.pk %}">{{ item.title }}</a>
             {% else %}{{ item.title }}{% endif %}
         </div>

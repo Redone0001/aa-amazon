@@ -1,5 +1,5 @@
 {% extends "aamazon/base.html" %}
-{% load aamazon tz %}
+{% load aamazon tz l10n %}
 {% block market_content %}
 <div class="d-flex gap-3 flex-wrap align-items-center mb-3">
     <h2 class="h4 fw-bold m-0">{{ order.reference }}</h2>
@@ -11,7 +11,8 @@
             {% include "aamazon/product.html" with item=order %}
             <dl class="facts mt-4">
                 <dt>Recipient</dt><dd>{% include "aamazon/name.html" with name=order.recipient_name label="Copy recipient name" only %}</dd>
-                <dt>{% if order.is_import %}Importer{% else %}Seller{% endif %}</dt>
+                {% if order.team_id %}<dt>Seeding team</dt><dd>{{ order.team.name }}</dd>{% endif %}
+                <dt>{% if order.is_import %}Importer{% elif order.team_id %}Seeder{% else %}Seller{% endif %}</dt>
                 <dd>{% include "aamazon/name.html" with name=order.seller_name label="Copy seller name" only %}</dd>
                 <dt>Location</dt><dd>{{ order.location }}</dd>
                 {% if order.unit_price %}
@@ -54,7 +55,7 @@
     </div>
     <section class="market-panel">
         <form action="{% url 'aamazon:update' order.pk %}" method="post">
-            {% csrf_token %}<input type="hidden" name="revision" value="{{ order.revision }}">
+            {% csrf_token %}<input type="hidden" name="revision" value="{{ order.revision|unlocalize }}">
             {% if quoting %}
                 <h3 class="h5 fw-bold mb-3">Quote this import</h3>
                 {% include "aamazon/terms.html" with price_label="Total including import fees" %}
@@ -77,6 +78,9 @@
                     <p>Wait for the buyer to accept before importing.</p>
                     <button class="btn btn-outline-secondary" name="action" value="release">Retract quote</button>
                 {% endif %}
+            {% elif order.needs_seeder %}
+                <h3 class="h5 fw-bold">Waiting for a seeder</h3>
+                <p>Your stock is reserved. {{ order.team.name }} can now claim the order. The delivery deadline starts at checkout.</p>
             {% elif order.is_live %}
                 {% if order.status == "sent" %}
                     <h3 class="h5 fw-bold">Contract sent</h3>
@@ -104,6 +108,12 @@
                             <button class="btn btn-outline-primary" name="action" value="request_confirmation">Request buyer confirmation</button>
                         {% endif %}
                     </div>
+                    {% if order.can_return_to_team %}
+                        <div class="mt-3 pt-3 border-top">
+                            <p class="small">If you haven’t sent a contract or traded the goods, another seeder can take over. The original deadline stays in place.</p>
+                            <button class="btn btn-outline-secondary" name="action" value="return_to_team" data-confirm="Return to the team queue? Only return orders you haven’t sent.">Return to team</button>
+                        </div>
+                    {% endif %}
                     <button class="btn btn-link text-danger mt-3 p-0" name="action" value="decline" data-confirm="Decline this order? This closes it for both parties.">Decline order</button>
                 {% else %}
                     <h3 class="h5 fw-bold">Waiting for delivery</h3>

@@ -55,7 +55,7 @@
     <div class="empty-state">
         <i class="fa-solid fa-box-open fs-2 mb-3" aria-hidden="true"></i>
         <h3 class="h5">No sales yet</h3>
-        <a href="{% url 'aamazon:listings' %}">Manage your listings</a>
+        <a href="{% if team %}{% url 'aamazon:team_listings' team.pk %}{% else %}{% url 'aamazon:listings' %}{% endif %}">Manage {% if team %}shared{% else %}your{% endif %} listings</a>
     </div>
 {% endif %}
 {% endblock %}

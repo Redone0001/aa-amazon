@@ -17,7 +17,7 @@
             <div class="market-actions d-flex gap-2">
                 <a class="btn btn-outline-primary" href="{% url 'aamazon:import' %}"><i class="fa-solid fa-truck-fast me-2"></i>Request import</a>
                 {% if perms.aamazon.sell %}
-                    <a class="btn btn-primary" href="{% url 'aamazon:new' %}"><i class="fa-solid fa-plus me-2"></i>New listing</a>
+                    <a class="btn btn-primary" href="{% if team %}{% url 'aamazon:team_new' team.pk %}{% else %}{% url 'aamazon:new' %}{% endif %}"><i class="fa-solid fa-plus me-2"></i>{% if team %}New team listing{% else %}New listing{% endif %}</a>
                 {% endif %}
             </div>
         {% endif %}
@@ -28,6 +28,7 @@
         {% if perms.aamazon.sell %}
             <a {% if section == "summary" %}aria-current="page"{% endif %} href="{% url 'aamazon:summary' %}">Summary</a>
             <a {% if section == "listings" %}aria-current="page"{% endif %} href="{% url 'aamazon:listings' %}">My listings</a>
+            {% if user_teams %}<a {% if section == "team" %}aria-current="page"{% endif %} href="{% url 'aamazon:team' team_inbox.pk %}">Team seeding{% if team_waiting %} <span class="badge rounded-pill text-bg-primary">{{ team_waiting }}</span>{% endif %}</a>{% endif %}
         {% endif %}
         {% if perms.aamazon.import_goods %}
             <a {% if section == "desk" %}aria-current="page"{% endif %} href="{% url 'aamazon:desk' %}">Import desk{% if import_count %} <span class="badge rounded-pill text-bg-primary ms-1">{{ import_count }}</span>{% endif %}</a>
@@ -37,6 +38,7 @@
         {% endif %}
         <a {% if section == "notifications" %}aria-current="page"{% endif %} href="{% url 'aamazon:notifications' %}"><i class="fa-solid fa-bell me-1" aria-hidden="true"></i>Notifications</a>
     </nav>
+    {% if team and team_tab %}{% include "aamazon/team_nav.html" %}{% endif %}
     {% block market_content %}{% endblock %}
     <span class="visually-hidden" data-copy-status role="status"></span>
 </div>

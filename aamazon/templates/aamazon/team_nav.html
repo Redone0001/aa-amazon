@@ -1,0 +1,22 @@
+<section class="team-heading mb-3" aria-label="Seeding team">
+    <div class="d-flex align-items-center gap-3">
+        <span class="product-icon product-module"><i class="fa-solid fa-people-group" aria-hidden="true"></i></span>
+        <div>
+            <h2 class="h5 fw-bold mb-1">{{ team.name }}</h2>
+            <span class="small text-body-secondary">Shared catalogue and stock</span>
+        </div>
+    </div>
+    <nav class="d-flex gap-2 flex-wrap" aria-label="Team tools">
+        <a class="btn btn-sm {% if team_tab == 'queue' %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="{% url 'aamazon:team' team.pk %}">Order queue</a>
+        <a class="btn btn-sm {% if team_tab == 'listings' %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="{% url 'aamazon:team_listings' team.pk %}">Shared listings</a>
+        <a class="btn btn-sm {% if team_tab == 'summary' %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="{% url 'aamazon:team_summary' team.pk %}">Team summary</a>
+    </nav>
+</section>
+{% if user_teams|length > 1 %}
+    <nav class="d-flex align-items-center gap-3 flex-wrap small mb-3" aria-label="Switch teams">
+        <span class="text-body-secondary">Switch team</span>
+        {% for other in user_teams %}{% if other != team %}
+            <a class="text-reset" href="{% url 'aamazon:team' other.pk %}">{{ other.name }}{% if other.waiting %} ({{ other.waiting }} to claim){% endif %}</a>
+        {% endif %}{% endfor %}
+    </nav>
+{% endif %}

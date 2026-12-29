@@ -71,9 +71,10 @@
                 {% else %}
                     <td data-field="Trading with"><div>
                         {% if order.buyer_id == user.pk %}
-                            {% include "aamazon/name.html" with name=order.seller_name label="Copy seller name" only %}<div class="small text-body-secondary">Purchase</div>
+                            {% if order.team_id %}{{ order.team.name }}<div class="small text-body-secondary">{{ order.seller_name|default:"Team order" }}</div>
+                            {% else %}{% include "aamazon/name.html" with name=order.seller_name label="Copy seller name" only %}<div class="small text-body-secondary">Purchase</div>{% endif %}
                         {% else %}
-                            {% include "aamazon/name.html" with name=order.recipient_name label="Copy recipient name" only %}<div class="small text-body-secondary">Sale</div>
+                            {% include "aamazon/name.html" with name=order.recipient_name label="Copy recipient name" only %}<div class="small text-body-secondary">{% if order.team_id %}{{ order.team.name }}{% else %}Sale{% endif %}</div>
                         {% endif %}
                     </div></td>
                     <td data-field="Status">{% include "aamazon/status.html" %}</td>

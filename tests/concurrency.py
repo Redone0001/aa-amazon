@@ -4,15 +4,57 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
 import pytest
+from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
 from django.db import connections
 from django.http import Http404
 from django.test import Client
 
 from aamazon import orders
-from aamazon.models import Listing, Order, order_reference
+from aamazon.models import Listing, Order, SeedingTeam, order_reference
 
 from .helpers import path, pilot
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_seeders_cannot_both_claim_one_order():
+    buyer = pilot("Buyer", 98101, "basic_access")
+    members = [pilot(f"Seeder {i}", 98102 + i, "basic_access", "sell") for i in range(2)]
+    group = Group.objects.create(name="Logistics")
+    group.user_set.add(*members)
+    team = SeedingTeam.objects.create(name="Fleet", group=group)
+    item = Listing.objects.create(
+        team=team,
+        title="Hull",
+        category="ship",
+        location="Jita",
+        price=100,
+        delivery_hours=2,
+        stock=5,
+    )
+    order = orders.place_order(
+        buyer,
+        dict(recipient=buyer.profile.main_character, ticket=order_reference(), quantity=3, note=""),
+        item,
+    )
+    ready = Barrier(2, timeout=10)
+
+    def claim(member):
+        try:
+            ready.wait()
+            return orders.claim_order(member, team.pk, order.pk, 1).seller_id
+        except ValidationError:
+            return None
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(claim, members, timeout=30))
+    order.refresh_from_db()
+    item.refresh_from_db()
+    assert results.count(None) == 1 and order.seller_id in results
+    assert order.seller_id in [user.pk for user in members]
+    assert order.revision == order.events.count() == 2 and item.stock == 2
 
 
 @pytest.mark.django_db(transaction=True)

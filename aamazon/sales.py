@@ -32,24 +32,28 @@ def counts(columns):
     return fields
 
 
-def cells(row, columns, **filters):
+def cells(row, columns, *, team=None, **filters):
+    if team:
+        destination = reverse("aamazon:team", args=[team.pk])
+    else:
+        destination = reverse("aamazon:orders")
+        filters = {"role": "seller", **filters}
     return [
         {
             "key": key,
             "label": label,
             "orders": row[f"{key}_orders"],
             "units": row[f"{key}_units"],
-            "url": reverse("aamazon:orders")
-            + "?"
-            + urlencode({"role": "seller", "status": key, **filters}),
+            "url": destination + "?" + urlencode({**filters, "status": key}),
         }
         for key, label in columns
     ]
 
 
-def summary(user):
-    sales = Order.objects.filter(seller=user).order_by()
-    totals = cells(sales.aggregate(**counts(TOTALS)), TOTALS)
+def summary(user, *, team=None):
+    sales = Order.objects.filter(team=team) if team else Order.objects.filter(seller=user)
+    sales = sales.order_by()
+    totals = cells(sales.aggregate(**counts(TOTALS)), TOTALS, team=team)
     rows = (
         sales.values(
             "listing_id",
@@ -63,7 +67,7 @@ def summary(user):
     return totals, rows
 
 
-def breakdown(row):
+def breakdown(row, *, team=None):
     if row["listing_id"]:
-        return cells(row, COLUMNS, listing=row["listing_id"])
-    return cells(row, COLUMNS, item=row["name"], category=row["kind"])
+        return cells(row, COLUMNS, team=team, listing=row["listing_id"])
+    return cells(row, COLUMNS, team=team, item=row["name"], category=row["kind"])

@@ -5,12 +5,13 @@
     <h2 class="h4 fw-bold mb-4" id="delete-title">Delete listing?</h2>
     {% include "aamazon/product.html" with show_stock=True %}
     <dl class="facts my-3">
+        {% if team %}<dt>Team</dt><dd>{{ team.name }}</dd>{% endif %}
         <dt>Listing</dt><dd>#{{ item.pk|unlocalize }} · {% if item.active %}Active{% else %}Paused{% endif %}</dd>
         <dt>Location</dt><dd>{{ item.location }}</dd>
         <dt>Unit price</dt><dd class="fw-bold">{{ item.price|exact_isk }}</dd>
     </dl>
     <div class="border-top pt-3">
-        <p>This will permanently remove the listing from the marketplace and My listings. All stock alerts for it will be cancelled.</p>
+        <p>This will permanently remove the listing from the marketplace and {% if team %}the entire team’s shared listings{% else %}My listings{% endif %}. All stock alerts for it will be cancelled.</p>
         {% if open_orders %}
             <p class="fw-bold">{{ open_orders }} open order{{ open_orders|pluralize }} will still need delivery or confirmation.</p>
         {% endif %}
@@ -20,7 +21,7 @@
         {% csrf_token %}
         <input type="hidden" name="revision" value="{{ item.revision|unlocalize }}">
         <input type="hidden" name="open_orders" value="{{ open_orders|unlocalize }}">
-        <a class="btn btn-outline-secondary" href="{% url 'aamazon:listings' %}">Cancel</a>
+        <a class="btn btn-outline-secondary" href="{% if team %}{% url 'aamazon:team_listings' team.pk %}{% else %}{% url 'aamazon:listings' %}{% endif %}">Cancel</a>
         <button class="btn btn-danger" type="submit" name="confirm" value="delete">
             <i class="fa-solid fa-trash-can me-1" aria-hidden="true"></i> Delete listing
         </button>

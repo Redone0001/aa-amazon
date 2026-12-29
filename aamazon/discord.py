@@ -10,7 +10,7 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
-from . import __version__, preferences
+from . import __version__, preferences, teams
 from .embeds import Notice, message_payload, restock_payload
 from .models import DiscordDelivery, ImporterRegistration, MarketSettings, Status
 
@@ -164,9 +164,8 @@ def recipient(delivery):
         if (
             not listing.active
             or listing.sold_out
-            or listing.seller_id == user.pk
-            or not listing.seller.has_perms(("aamazon.basic_access", "aamazon.sell"))
-            or not listing.seller.profile.main_character_id
+            or teams.manages(listing, user)
+            or not teams.available(listing)
         ):
             return None
         occurred_at = delivery.restocked_at
@@ -180,6 +179,19 @@ def recipient(delivery):
 
 def can_receive_order(delivery, user):
     order = delivery.event.order
+    if (
+        delivery.kind in (Notice.TEAM_ORDER.name, Notice.RETURNED.name)
+        and user.pk != order.buyer_id
+    ):
+        return (
+            order.needs_seeder
+            and teams.for_user(user).filter(pk=order.team_id).exists()
+            and not order.events.filter(pk__gt=delivery.event_id).exists()
+        )
+    if delivery.kind == Notice.CLAIMED.name and (
+        not order.claimed_at or order.claimed_at > delivery.event.created_at
+    ):
+        return False
     if delivery.kind == Notice.REQUESTED.name and user.pk != order.buyer_id:
         # A first quote, withdrawal or new opt-in must invalidate delayed invitations.
         if (

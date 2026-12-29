@@ -10,7 +10,7 @@ from .webhook_preview import endpoint, messages, post, verify
 
 def test_all_event_roles_quiet_and_fictional():
     batch = list(messages())
-    assert len(batch) == 27
+    assert len(batch) == 33
     assert {kind for kind, _, _ in batch} == {notice.name for notice in Notice} | {"RESTOCK"}
     for _, _, payload in batch:
         assert payload["flags"] == 4096 and payload["allowed_mentions"] == {"parse": []}

@@ -97,6 +97,7 @@ const select = document.querySelector('#event');
 const messages = document.querySelector('#messages');
 const screens = {
     PLACED:['receipt','delivery'], CONTRACT:['sent','delivery'], COMPLETED:['orders','orders'],
+    TEAM_ORDER:['team-order','team-queue'], CLAIMED:['receipt','delivery'], RETURNED:['team-order','team-queue'],
     REOPENED:['receipt','delivery'], CONFIRMATION:['receipt','delivery'], CONFIRMED:['orders','orders'],
     REQUESTED:['import','quote'], QUOTED:['accept','quote'], ACCEPTED:['orders','delivery'],
     QUOTE_DECLINED:['orders','desk'], RETRACTED:['orders','desk'],

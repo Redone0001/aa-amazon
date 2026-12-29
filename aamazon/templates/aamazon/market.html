@@ -1,6 +1,12 @@
 {% extends "aamazon/base.html" %}
 {% load aamazon l10n %}
 {% block market_content %}
+{% if manage and not team and user_teams %}
+    <div class="d-flex gap-3 flex-wrap mb-3 align-items-center">
+        <h2 class="h5 fw-bold m-0">Personal listings</h2>
+        {% for squad in user_teams %}<a class="btn btn-outline-secondary btn-sm" href="{% url 'aamazon:team_listings' squad.pk %}"><i class="fa-solid fa-people-group me-1" aria-hidden="true"></i> {{ squad.name }}</a>{% endfor %}
+    </div>
+{% endif %}
 <form method="get" class="market-filter mb-3" role="search">
     <div class="search-wrap"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
         <input aria-label="Search listings, sellers or locations" class="form-control" type="search" name="q" value="{{ q }}" placeholder="Listing, seller or location" maxlength="120">
@@ -36,7 +42,7 @@
             {% if manage %}
                 <td data-field="Status">{% if item.active %}<span class="order-state state-completed">Active</span>{% else %}<span class="order-state">Paused</span>{% endif %}</td>
             {% else %}
-                <td data-field="Seller">{% include "aamazon/name.html" with name=item.seller_name label="Copy seller name" only %}</td>
+                <td data-field="Seller">{% if item.team_id %}<div>{{ item.team.name }}<div class="small text-body-secondary"><i class="fa-solid fa-people-group me-1" aria-hidden="true"></i> Seeding team</div></div>{% else %}{% include "aamazon/name.html" with name=item.seller_name label="Copy seller name" only %}{% endif %}</td>
             {% endif %}
             <td data-field="Location">{{ item.location }}</td>
             <td data-field="Delivery"><span class="text-nowrap"><i class="fa-solid fa-clock text-body-secondary me-1"></i>{{ item.delivery_hours|duration }}</span></td>
@@ -49,7 +55,7 @@
                         <button class="btn btn-sm btn-outline-secondary" type="submit">{% if item.active %}Pause{% else %}Publish{% endif %}</button>
                         <a class="btn btn-sm btn-outline-danger delete-link" href="{% url 'aamazon:delete' item.pk %}">Delete<span class="visually-hidden"> {{ item.title }}</span></a>
                     </form>
-                {% elif item.seller_id == user.pk %}
+                {% elif item.can_manage %}
                     <a class="btn btn-sm btn-outline-primary" href="{% url 'aamazon:edit' item.pk %}">Edit</a>
                 {% elif item.sold_out %}
                     <form method="post" class="text-nowrap" action="{% url 'aamazon:watch_stock' item.pk %}">
@@ -70,6 +76,8 @@
         <i class="fa-solid fa-box-open fs-2 mb-3"></i>
         {% if q or category %}
             <h2 class="h5">No matching listings</h2><a href="{{ request.path }}">Clear filters</a>
+        {% elif team %}
+            <h2 class="h5">No shared listings yet</h2><a href="{% url 'aamazon:team_new' team.pk %}">Create the first team listing</a>
         {% elif manage %}
             <h2 class="h5">You have no listings yet</h2><a href="{% url 'aamazon:new' %}">Create your first listing</a>
         {% else %}

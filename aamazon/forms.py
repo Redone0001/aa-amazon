@@ -6,7 +6,7 @@ from django import forms
 from django.core import signing
 from django.core.exceptions import ValidationError
 
-from .models import MAX_HOURS, MAX_ISK, MAX_QUANTITY, Category, order_reference
+from .models import MAX_HOURS, MAX_ISK, MAX_QUANTITY, Category, SeedingTeam, order_reference
 
 SCALES = {"M": 10**6, "B": 10**9, "ISK": 1}
 
@@ -45,6 +45,13 @@ class TermsForm(forms.Form):
 
 
 class ListingForm(TermsForm):
+    team = forms.ModelChoiceField(
+        label="Sell as",
+        queryset=SeedingTeam.objects.none(),
+        required=False,
+        empty_label="My personal listing",
+        help_text="Team members share the price, stock and order queue.",
+    )
     stock = forms.IntegerField(
         label="Available stock",
         min_value=0,
@@ -75,6 +82,11 @@ class ListingForm(TermsForm):
             }
         ),
     )
+
+    def __init__(self, *args, teams=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if teams is not None:
+            self.fields["team"].queryset = teams
 
     @staticmethod
     def initial_for(listing):

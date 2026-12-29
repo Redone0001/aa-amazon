@@ -96,6 +96,67 @@ def delivery(order, user, kind=Notice.PLACED):
     return DiscordDelivery.objects.get(event__order=order, user=user, kind=kind.name)
 
 
+def test_team_invitation_claim_and_handoff(guild, shared, team, buyer, seeder, seller, offline):
+    link(guild, seeder, 500000000000000005)
+    order = orders.place_order(buyer, checkout(buyer), shared)
+    assert DiscordDelivery.objects.count() == 3
+    for member in [seller, seeder]:
+        invite = delivery(order, member, Notice.TEAM_ORDER)
+        assert team.name in str(invite.payload) and "Buyer Pilot" not in str(invite.payload)
+        assert "secret" not in str(invite.payload) and "Assign to" not in str(invite.payload)
+        assert invite.payload["components"][0]["components"][0]["url"].endswith(
+            path("team", team.pk) + f"?q={order.reference}"
+        )
+    assert "secret" not in str(delivery(order, buyer, Notice.TEAM_ORDER).payload)
+    assigned = orders.claim_order(seller, team.pk, order.pk, 1)
+    for member in [seller, seeder]:
+        invite = delivery(order, member, Notice.TEAM_ORDER)
+        tasks.deliver_discord(invite.pk)
+        invite.refresh_from_db()
+        assert invite.state == State.SKIPPED
+    offline[0].assert_not_called()
+    first = delivery(order, seller, Notice.CLAIMED)
+    assert "Assign to" in str(first.payload) and "Buyer Pilot" in str(first.payload)
+    assert "Sale Pilot" in str(delivery(order, buyer, Notice.CLAIMED).payload)
+    returned = orders.change_order(seller, order.pk, assigned.revision, "return_to_team")
+    tasks.deliver_discord(first.pk)
+    first.refresh_from_db()
+    assert first.state == State.SKIPPED
+    handoff = delivery(order, seeder, Notice.RETURNED)
+    tasks.deliver_discord(handoff.pk)
+    handoff.refresh_from_db()
+    assert handoff.state == State.SENT
+    orders.claim_order(seeder, team.pk, order.pk, returned.revision)
+    tasks.deliver_discord(delivery(order, seeder, Notice.CLAIMED).pk)
+    assert delivery(order, seeder, Notice.CLAIMED).state == State.SENT
+
+
+def test_muted_team_order_and_revoked_access(guild, shared, team, buyer, seeder, seller, offline):
+    NotificationPreference.objects.create(
+        user=seeder, overrides={"discord_seller_TEAM_ORDER": False}
+    )
+    order = orders.place_order(buyer, checkout(buyer), shared)
+    assert not DiscordDelivery.objects.filter(user=seeder).exists()
+    dm = delivery(order, seller, Notice.TEAM_ORDER)
+    team.group.user_set.remove(seller)
+    tasks.deliver_discord(dm.pk)
+    dm.refresh_from_db()
+    assert dm.state == State.SKIPPED and not dm.payload
+    offline[0].assert_not_called()
+
+
+def test_team_watch_suppresses_alert_after_joining(guild, shared, team, buyer, seller, offline):
+    StockWatch.objects.create(user=buyer, listing=shared)
+    orders.stock_changed(shared)
+    alert = DiscordDelivery.objects.get()
+    buyer.user_permissions.add(seller.user_permissions.get(codename="sell"))
+    team.group.user_set.add(buyer)
+    tasks.deliver_discord(alert.pk)
+    alert.refresh_from_db()
+    assert alert.state == State.SKIPPED and not alert.payload
+    offline[0].assert_not_called()
+
+
 def test_link_status_and_channel_settings(
     guild, client, buyer, seller, listing, django_capture_on_commit_callbacks
 ):

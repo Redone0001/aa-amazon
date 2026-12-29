@@ -11,7 +11,15 @@
     <div class="market-split">
         <section class="market-panel">
             <h3 class="h5 fw-bold mb-3">Listing details</h3>
+            {% if item and item.team_id %}
+                <p class="small">Shared by <strong>{{ item.team.name }}</strong>. Changes apply to the whole team.</p>
+            {% elif not item and user_teams or form.team.errors %}
+                {% bootstrap_field form.team %}
+            {% endif %}
             {% bootstrap_field form.title %}
+            {% if duplicate %}
+                <p><a class="text-reset" href="{% url 'aamazon:edit' duplicate.pk %}">Edit {{ duplicate.title }}{% if not duplicate.active %} (paused){% endif %}</a></p>
+            {% endif %}
             {% bootstrap_field form.category %}
             {% bootstrap_field form.location %}
             {% bootstrap_field form.description wrapper_class="" %}
@@ -22,11 +30,12 @@
             {% bootstrap_field form.stock %}
             <p class="small text-body-secondary border-top pt-3">
                 {% if item %}Changes only apply to new orders.{% if not item.active %} Saving keeps the listing paused.{% endif %}
-                {% else %}Your listing will appear under {{ user.profile.main_character.character_name }}. Buyers can order more than one unit.{% endif %}
+                {% elif user_teams %}Personal listings are sold under {{ user.profile.main_character.character_name }}. Shared listings display the team name.{% endif %}
+                {% if not item and not user_teams %}Your listing will appear under {{ user.profile.main_character.character_name }}. Buyers can order more than one unit.{% endif %}
             </p>
             <div class="d-flex flex-wrap gap-2">
                 <button class="btn btn-primary" type="submit">{% if item %}Save changes{% else %}Publish listing{% endif %}</button>
-                <a class="btn btn-outline-secondary" href="{% url 'aamazon:listings' %}">Cancel</a>
+                <a class="btn btn-outline-secondary" href="{% if team %}{% url 'aamazon:team_listings' team.pk %}{% else %}{% url 'aamazon:listings' %}{% endif %}">Cancel</a>
                 {% if item %}<a class="btn btn-outline-danger delete-link ms-auto" href="{% url 'aamazon:delete' item.pk %}">Delete listing</a>{% endif %}
             </div>
         </section>

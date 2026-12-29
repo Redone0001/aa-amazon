@@ -6,16 +6,16 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Version 0.6.0 adds [listing deletion](#deleting-a-listing) for sellers. Apply migration `0006_listing_deleted_at`, collect static files and reload AA, workers and Beat. The migration leaves existing listings in place. No new permissions or schedules are needed.
+Version 0.7.0 introduces [team seeding](#team-seeding). Apply migration `0007_team_seeding`, collect static files and reload AA, workers and Beat. No teams are created automatically. Existing personal listings, permissions, orders and schedules stay in place.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.6.0-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.7.0-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.6.0) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.7.0) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.6.0/aa_amazon-0.6.0-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.7.0/aa_amazon-0.7.0-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -49,10 +49,24 @@ AA adds the **AAmazon** menu item and mounts the app at `/aamazon/`. Give users 
 | Permission | Access |
 | --- | --- |
 | `aamazon.basic_access` | Browse, purchase, request imports and view personal orders and manage personal notifications |
-| `aamazon.sell` | In addition to basic access, publish, edit, pause and delete your own offers, set stock and see your sales summary |
+| `aamazon.sell` | In addition to basic access, publish, edit, pause and delete your own offers, set stock, see your sales summary and work with teams linked to your AA groups |
 | `aamazon.import_goods` | In addition to basic access, view the import desk, quote requests and opt in to alerts |
 
 Both seller roles can connect contract sources. Only grant the importer role to people who may see open requests, including their item lists, appraisal links, delivery locations and notes.
+
+## Team seeding
+
+**Admin setup.** Open **Admin → AAmazon → Seeding teams → Add seeding team**. Enter the public name buyers should see and select an existing AA group. Each group can back one team. Each seeder needs an active account with a main character, `aamazon.basic_access` and `aamazon.sell`. Linking a group changes no permissions. A seller can belong to multiple teams.
+
+**Shared catalogue.** In **AAmazon → Team seeding → Shared listings**, choose **New team listing**. You can also choose the team in **Sell as** when publishing a new listing. Everyone on the team can edit, pause, publish, restock and delete its offers. Buyers see one price, one delivery estimate and one available quantity. If another member enters the same item, fit, location, price and delivery time, AAmazon links to the existing offer. Edit its remaining stock to add units. A team member cannot buy or watch their own team's offer. Personal listings stay independent, including previously published offers.
+
+**Delivery.** Checkout reserves stock once and starts the delivery and withdrawal clocks. Eligible team members get an invitation through their selected AA and Discord channels. The **Order queue** shows the item, quantity, total, location, reference and deadline. It keeps recipient names and buyer notes private. Select **Claim** before sending anything. Only the first successful claimant receives the delivery details and uses their own character or corporation contract sources. The buyer can see which seeder took the order.
+
+**Handoffs.** Use **Return to team** only if you have not sent a contract or handed over the goods. The button disappears after AA detects a contract or you request direct trade confirmation. The handoff keeps the reservation and original deadlines. **Decline** closes the order and restores reserved stock. Removing a member from the AA group ends their shared catalogue and queue access. Already assigned orders stay with their individual seller, so hand off any unsent orders before removing a seeder. Listings with no eligible seeders are hidden from buyers.
+
+**Team summary** counts the team's assigned and unclaimed orders once per listing. Select a count to see the corresponding queue entries. **My orders** and the personal **Summary** continue to show your own transactions.
+
+[New team listing](docs/screenshots/darkly/team-new.png) · [Shared listings](docs/screenshots/darkly/team-listings.png) · [Buyer view](docs/screenshots/darkly/team-order.png) · [Team queue](docs/screenshots/darkly/team-queue.png) · [Phone queue](docs/screenshots/team-queue-mobile.png)
 
 ### Notification preferences
 
@@ -99,6 +113,8 @@ By default, both participants receive their own copy, including the person who t
 | --- | --- |
 | Watched listing back in stock | Each subscribed buyer once, with a **View listing** link |
 | Listing ordered, declined or withdrawn | Buyer and seller, with a link to the order |
+| Team order placed or returned | Buyer update and a link to the matching queue entry for eligible seeders. The invitation omits the buyer’s details. |
+| Team order claimed | Buyer update and copyable contract details for the assigned seeder. |
 | Import requested | Buyer confirmation and a separate **Review request** invitation for each registered importer except the buyer. |
 | Quote submitted or accepted | Buyer and importer. The buyer can open **Review quote** from the offer. |
 | Quote declined or retracted | Buyer gets the request link. The former importer gets the import desk link. |
@@ -186,7 +202,7 @@ ruff format --check aamazon tests
 python -m build --wheel
 ```
 
-The race tests exercise competing buyers and duplicate submissions with separate file-backed SQLite connections and immediate transactions. The test settings use SQLite, memory caching, the AA URL hooks and the native AA templates. The test settings are for local use only. The optional schema check exercises both paginated operations through django-esi with simulated HTTP replies and the [public ESI specification](https://esi.evetech.net/meta/openapi.json). It does not need a real token.
+The race tests exercise competing buyers, duplicate submissions, simultaneous claims and checkout during listing deletion with separate file-backed SQLite connections and immediate transactions. The test settings use SQLite, memory caching, the AA URL hooks and the native AA templates. The test settings are for local use only. The optional schema check exercises both paginated operations through django-esi with simulated HTTP replies and the [public ESI specification](https://esi.evetech.net/meta/openapi.json). It does not need a real token.
 
 ```sh
 mkdir -p .review
@@ -203,7 +219,7 @@ python -m pytest -q tests/discord_preview.py
 
 ### Optional webhook preview
 
-From the checkout, run `python -m tests.webhook_preview` for a dry run. Add `--send` to post 27 fictional messages to an authorized Discord test channel. The script asks for the webhook in a hidden terminal prompt. It suppresses mentions and push notifications, uses demo links under `auth.example.test` and verifies each returned message ID, embed and button via [Discord's webhook API](https://docs.discord.com/developers/resources/webhook#execute-webhook). If interrupted, check the last numbered message in the channel before using `--start N` to resume. This exercises the channel rendering separately from Multiverse account selection and DM permissions.
+From the checkout, run `python -m tests.webhook_preview` for a dry run. Add `--send` to post 33 fictional messages to an authorized Discord test channel. The script asks for the webhook in a hidden terminal prompt. It suppresses mentions and push notifications, uses demo links under `auth.example.test` and verifies each returned message ID, embed and button via [Discord's webhook API](https://docs.discord.com/developers/resources/webhook#execute-webhook). If interrupted, check the last numbered message in the channel before using `--start N` to resume. This exercises the channel rendering separately from Multiverse account selection and DM permissions.
 
 ### Browser previews
 

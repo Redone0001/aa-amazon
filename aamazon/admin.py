@@ -4,7 +4,14 @@ from django.contrib import admin
 from solo.admin import SingletonModelAdmin
 
 from .embeds import Notice
-from .models import DiscordDelivery, MarketSettings
+from .models import DiscordDelivery, MarketSettings, SeedingTeam
+
+
+@admin.register(SeedingTeam)
+class SeedingTeamAdmin(admin.ModelAdmin):
+    list_display = ("name", "group")
+    list_select_related = ("group",)
+    search_fields = ("name", "group__name")
 
 
 @admin.register(MarketSettings)

@@ -9,6 +9,9 @@ from .models import DiscordDelivery, NotificationPreference
 # Discord also sent confirmations to the person who performed the action.
 PURCHASES = (
     ("buyer_PLACED", "I place an order", False),
+    ("buyer_TEAM_ORDER", "I order from a seeding team", False),
+    ("buyer_CLAIMED", "A seeder claims my order", True),
+    ("buyer_RETURNED", "My order returns to the team", True),
     ("buyer_DECLINED", "Seller declines my order", True),
     ("buyer_WITHDRAWN", "I withdraw an order", False),
     ("buyer_REQUESTED", "I request an import", False),
@@ -24,6 +27,9 @@ PURCHASES = (
 )
 SALES = (
     ("seller_PLACED", "Buyer places an order", True),
+    ("seller_TEAM_ORDER", "New order for my team", True),
+    ("seller_CLAIMED", "I claim a team order", False),
+    ("seller_RETURNED", "Order returned to my team", True),
     ("seller_DECLINED", "I decline an order", False),
     ("seller_WITHDRAWN", "Buyer withdraws an order", True),
     ("seller_QUOTED", "I send a quote", False),

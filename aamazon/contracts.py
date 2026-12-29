@@ -94,7 +94,7 @@ def matches(source, order, contract):
         and contract.price is not None
         and Decimal(str(contract.price)) == order.total
         and not contract.reward
-        and contract.date_issued >= order.committed_at.replace(microsecond=0)
+        and contract.date_issued >= (order.claimed_at or order.committed_at).replace(microsecond=0)
         and (order.contract_id is None or order.contract_id == contract.contract_id)
     )
 

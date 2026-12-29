@@ -10,7 +10,7 @@ from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 
-from . import preferences
+from . import preferences, teams
 from .discord import queue_event, queue_restock
 from .embeds import Notice, absolute_url
 from .models import (
@@ -42,9 +42,26 @@ def check_revision(obj, revision):
         raise ValidationError("This page is out of date. Reload it to review the latest changes.")
 
 
-def record(order, actor, message, *, kind, former_seller=None):
+def record(order, actor, message, *, kind, former_seller=None, seeders=None):
     event = order.events.create(actor=actor, message=message)
-    if kind is Notice.REQUESTED:
+    if order.team_id and kind in (Notice.CLAIMED, Notice.WITHDRAWN, Notice.RETURNED):
+        # A stale invitation retry must not delay the actual delivery instructions.
+        obsolete = (
+            [Notice.CLAIMED] if kind == Notice.RETURNED else [Notice.TEAM_ORDER, Notice.RETURNED]
+        )
+        DiscordDelivery.objects.filter(
+            event__order=order,
+            kind__in=[notice.name for notice in obsolete],
+            state=DiscordDelivery.State.PENDING,
+        ).exclude(user_id=order.buyer_id).update(
+            state=DiscordDelivery.State.SKIPPED,
+            payload={},
+            next_attempt_at=None,
+            detail="Team assignment changed",
+        )
+    if seeders is not None:
+        others = [member for member in seeders if member.pk != order.buyer_id]
+    elif kind is Notice.REQUESTED:
         registrations = ImporterRegistration.for_request(event).select_related(
             "user__profile__state"
         )
@@ -66,7 +83,11 @@ def record(order, actor, message, *, kind, former_seller=None):
         title = f"AAmazon · {order.reference}"
         text = message
         path = reverse("aamazon:order", args=[order.pk])
-        if kind is Notice.REQUESTED and not buyer:
+        if seeders is not None and not buyer:
+            title = f"AAmazon · {order.team.name} · Order available"
+            text = f"{order.title} × {order.quantity} needs a seeder. Claim it before delivering."
+            path = reverse("aamazon:team", args=[order.team_id]) + f"?q={order.reference}"
+        elif kind is Notice.REQUESTED and not buyer:
             title = f"AAmazon · New import request · {order.reference}"
             text = "A new import request is ready for a quote."
             path = reverse("aamazon:review_request", args=[order.pk])
@@ -99,9 +120,14 @@ def stock_changed(listing):
     watches = StockWatch.objects.filter(listing=listing)
     if not watches.exists():
         return
+    excluded = (
+        {member.pk for member in teams.members(listing.team)}
+        if listing.team_id
+        else {listing.seller_id}
+    )
     users = [
         watch.user
-        for watch in watches.select_related("user__profile__state").exclude(user=listing.seller_id)
+        for watch in watches.select_related("user__profile__state").exclude(user_id__in=excluded)
         if watch.user.is_active and watch.user.has_perm("aamazon.basic_access")
     ]
     watches.delete()
@@ -165,6 +191,7 @@ def place_order(user, data, listing=None):
         recipient_name=recipient.character_name,
         note=data["note"],
     )
+    seeders = None
     if listing is not None:
         current = get_object_or_404(Listing.objects.select_for_update(), pk=listing.pk, active=True)
         # A retry may arrive after the original purchase reserved the last unit.
@@ -174,16 +201,19 @@ def place_order(user, data, listing=None):
         if previous:
             return previous
         check_revision(current, listing.revision)
-        if current.seller_id == user.pk:
+        if teams.manages(current, user):
             raise PermissionDenied
-        if (
-            not current.seller.has_perms(["aamazon.basic_access", "aamazon.sell"])
-            or not current.seller.profile.main_character
-        ):
-            raise ValidationError("This seller is no longer available.")
         order.listing = current
-        order.seller = current.seller
-        order.seller_name = current.seller_name
+        if current.team_id:
+            order.team = current.team
+            seeders = teams.members(current.team)
+            if not seeders:
+                raise ValidationError("This team has no available seeders.")
+        else:
+            if not teams.available(current):
+                raise ValidationError("This seller is no longer available.")
+            order.seller = current.seller
+            order.seller_name = current.seller_name
         order.quantity = data["quantity"]
         if not isinstance(order.quantity, int) or not 1 <= order.quantity <= MAX_QUANTITY:
             raise ValidationError("Enter a quantity from 1 to 10,000.")
@@ -225,8 +255,29 @@ def place_order(user, data, listing=None):
         order,
         recipient.character_name,
         "Import requested." if order.is_import else "Order placed.",
-        kind=Notice.REQUESTED if order.is_import else Notice.PLACED,
+        kind=Notice.TEAM_ORDER
+        if order.team_id
+        else (Notice.REQUESTED if order.is_import else Notice.PLACED),
+        seeders=seeders,
     )
+    return order
+
+
+@transaction.atomic
+def claim_order(user, team_id, pk, revision):
+    """Only one team member may get the buyer's details and send the order."""
+    order = get_object_or_404(Order.objects.select_for_update(), pk=pk, team_id=team_id)
+    if user.pk == order.buyer_id or not teams.for_user(user).filter(pk=team_id).exists():
+        raise PermissionDenied
+    if not order.needs_seeder:
+        raise ValidationError("This order is no longer available to claim.")
+    check_revision(order, revision)
+    order.seller = user
+    order.seller_name = user.profile.main_character.character_name
+    order.claimed_at = timezone.now()
+    order.revision += 1
+    order.save()
+    record(order, order.seller_name, "Order claimed for delivery.", kind=Notice.CLAIMED)
     return order
 
 
@@ -237,6 +288,7 @@ def change_order(user, pk, revision, action, terms=None):
     buyer = order.buyer_id == user.pk
     seller = order.seller_id == user.pk
     former_seller = None
+    seeders = None
     actor = user.profile.main_character.character_name
 
     if (
@@ -269,6 +321,14 @@ def change_order(user, pk, revision, action, terms=None):
         order.status = Status.REQUESTED
         message = "Quote declined." if buyer else "Quote retracted."
         kind = Notice.QUOTE_DECLINED if buyer else Notice.RETRACTED
+    elif action == "return_to_team" and seller and order.can_return_to_team:
+        seeders = [member for member in teams.members(order.team) if member.pk != order.buyer_id]
+        if not seeders:
+            raise ValidationError("There are no eligible team members to claim this order.")
+        order.seller = order.claimed_at = None
+        order.seller_name = ""
+        message = "Order returned to the team for another seeder to claim."
+        kind = Notice.RETURNED
     elif action == "withdraw" and buyer:
         if not order.can_withdraw:
             raise ValidationError("You cannot withdraw this order yet.")
@@ -288,7 +348,7 @@ def change_order(user, pk, revision, action, terms=None):
         order.confirmation_requested = True
         message = "Seller requested confirmation of a direct trade."
         kind = Notice.CONFIRMATION
-    elif action == "confirm" and buyer and order.is_live:
+    elif action == "confirm" and buyer and order.is_live and not order.needs_seeder:
         order.status = Status.COMPLETED
         order.completed_at = timezone.now()
         message = "Buyer confirmed receipt manually."
@@ -299,5 +359,5 @@ def change_order(user, pk, revision, action, terms=None):
     order.save()
     if order.status in (Status.WITHDRAWN, Status.DECLINED):
         release_stock(order)
-    record(order, actor, message, kind=kind, former_seller=former_seller)
+    record(order, actor, message, kind=kind, former_seller=former_seller, seeders=seeders)
     return order

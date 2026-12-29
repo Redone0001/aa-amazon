@@ -1,1 +1,1 @@
-<span class="order-state state-{{ order.status }}">{{ order.get_status_display }}</span>
+<span class="order-state state-{{ order.status }}">{% if order.needs_seeder %}Awaiting seeder{% else %}{{ order.get_status_display }}{% endif %}</span>
