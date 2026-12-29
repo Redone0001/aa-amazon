@@ -67,8 +67,8 @@ def page(request, template, title, section, **context):
     )
 
 
-def paginate(request, objects):
-    return Paginator(objects, 20).get_page(request.GET.get("page"))
+def paginate(request, objects, *, per_page=20):
+    return Paginator(objects, per_page).get_page(request.GET.get("page"))
 
 
 def discord_server():
@@ -194,7 +194,7 @@ def market(request, manage=False, team_pk=None):
         "team" if team else ("listings" if manage else "market"),
         team=team,
         team_tab="listings",
-        items=paginate(request, items),
+        items=paginate(request, items.defer("description"), per_page=50),
         manage=manage,
         q=query,
         category=category,

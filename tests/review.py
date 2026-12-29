@@ -10,7 +10,7 @@ from django.apps import apps
 from django.contrib.auth.models import Group
 from django.contrib.staticfiles import finders
 from django.test import Client
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from aamazon import contracts, orders
 from aamazon.models import Listing, MarketSettings, SeedingTeam, order_reference
@@ -139,6 +139,58 @@ def route_assets(route, origin, logo):
     if host in ("fonts.googleapis.com", "fonts.gstatic.com"):
         return route.continue_()
     return route.abort()
+
+
+@pytest.mark.parametrize("theme", ["flatly", "darkly"])
+@pytest.mark.parametrize("width", [1440, 390])
+def test_listing_scroll(live_server, settings, team, seeder, buyer, theme, width):
+    """The AA content column owns scrolling, even with a full page of listings."""
+    settings.DEFAULT_THEME = f"allianceauth.theme.{theme}.auth_hooks.{theme.title()}ThemeHook"
+    Listing.objects.bulk_create(
+        [
+            Listing(
+                team=team,
+                title=f"Fleet ship {n}",
+                category="ship",
+                location="Jita IV – Moon 4 – Caldari Navy Assembly Plant",
+                description="[Scimitar, Fleet]\n" + "Damage Control II\n" * 40,
+                price=100_000_000,
+                delivery_hours=120,
+            )
+            for n in range(51)
+        ]
+    )
+    views = [(session(buyer), path("market")), (session(seeder), path("team_listings", team.pk))]
+    logo = [finders.find(f"allianceauth/icons/favicon-{px}x{px}.png") for px in (96, 32)]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        for key, url in views:
+            page = browser.new_page(
+                viewport={"width": width, "height": 780}, user_agent=MOBILE if width < 600 else None
+            )
+            page.route("**/*", lambda route: route_assets(route, live_server.url, logo))
+            page.context.add_cookies([{"name": "sessionid", "value": key, "url": live_server.url}])
+            page.goto(live_server.url + url)
+            page.evaluate("document.fonts.ready")
+            expect(page.locator(".market-results tbody tr")).to_have_count(50)
+            assert page.evaluate("document.scrollingElement.scrollHeight <= innerHeight + 1")
+            column = page.locator(".nav-padding.col")
+            distance = column.evaluate("el => el.scrollHeight - el.clientHeight")
+            assert distance > 0
+            page.mouse.move(width * 0.7, 400)
+            page.mouse.wheel(0, distance + 500)
+            next_page = page.get_by_role("link", name="Next", exact=True)
+            expect(next_page).to_be_in_viewport()
+            page.mouse.wheel(0, 1000)
+            page.evaluate(
+                "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+            )
+            assert page.evaluate("window.scrollY") == 0
+            next_page.click()
+            expect(page.locator(".market-results tbody tr")).to_have_count(1)
+            expect(page.get_by_text("Showing 51–51 of 51")).to_be_visible()
+            page.close()
+        browser.close()
 
 
 @pytest.mark.parametrize("theme", ["flatly", "darkly"])

@@ -1,4 +1,6 @@
 .aamazon {
+    /* Keep absolute elements (including hidden labels) in AA's scrolling column. */
+    position: relative;
     container: market / inline-size;
     max-width: 1440px;
     margin-inline: auto;
@@ -73,6 +75,7 @@
     .aamazon .market-results td:last-child { width: 1%; }
 }
 .aamazon .market-results td:last-child .btn { min-width: 4.5rem; }
+.aamazon .market-results .order-state { white-space: nowrap; }
 .aamazon .market-results tr:last-child td { border-bottom: 0; }
 .aamazon .money { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .aamazon .product-icon {

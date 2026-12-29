@@ -448,25 +448,32 @@ def test_order_filters_and_decline_after_revision_change(client, order, seller):
     assert not client.get(path("orders"), {"status": "open"}).context["items"]
 
 
-def test_pagination_keeps_search_and_sort(client, listing, seller, buyer):
+@pytest.mark.parametrize("view", ["market", "listings", "team_listings"])
+def test_listing_pagination_keeps_search_and_sort(client, view, seller, buyer, team):
+    shared = view == "team_listings"
+    url = path(view, team.pk) if shared else path(view)
     Listing.objects.bulk_create(
         [
             Listing(
                 title=f"Scimitar {i}",
-                seller=seller,
+                seller=None if shared else seller,
+                team=team if shared else None,
                 category="ship",
                 price=i,
                 location="Jita",
                 delivery_hours=1,
             )
-            for i in range(1, 22)
+            for i in range(1, 52)
         ]
     )
-    client.force_login(buyer)
-    response = client.get(path("market"), {"q": "Scimitar", "sort": "price"})
-    assert len(response.context["items"]) == 20
-    assert response.context["items"][0].price == 1
-    assert b"q=Scimitar&amp;sort=price&amp;page=2" in response.content
+    client.force_login(buyer if view == "market" else seller)
+    filters = {"q": "Scimitar", "category": "ship", "sort": "price"}
+    response = client.get(url, filters)
+    assert [row.price for row in response.context["items"]] == list(range(1, 51))
+    assert b"q=Scimitar&amp;category=ship&amp;sort=price&amp;page=2" in response.content
+    last = client.get(url, {**filters, "page": 2})
+    assert [row.price for row in last.context["items"]] == [51]
+    assert b"q=Scimitar&amp;category=ship&amp;sort=price&amp;page=1" in last.content
 
 
 def test_zero_pk_does_not_create_listing_or_import(client, seller):

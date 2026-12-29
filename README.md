@@ -6,16 +6,18 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Version 0.7.0 introduces [team seeding](#team-seeding). Apply migration `0007_team_seeding`, collect static files and reload AA, workers and Beat. No teams are created automatically. Existing personal listings, permissions, orders and schedules stay in place.
+Version 0.7.1 shows up to 50 offers per page in **Marketplace**, **My listings** and **Shared listings**. Scrolling stays inside AA’s content column, keeping the sidebar in place when you reach the last row. Orders and summaries still show 20 rows per page.
+
+To upgrade from 0.7.0, install the new version, collect static files and reload AA. This release adds no migrations. Upgrading from an earlier version also requires the [team seeding](#team-seeding) migration `0007_team_seeding`.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.7.0-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.7.1-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.7.0) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.7.1) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.7.0/aa_amazon-0.7.0-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.7.1/aa_amazon-0.7.1-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
