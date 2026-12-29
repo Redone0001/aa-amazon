@@ -5,6 +5,7 @@ from . import views
 app_name = "aamazon"
 urlpatterns = [
     path("", views.market, name="market"),
+    path("switch-view/", views.switch_view, name="switch_view"),
     path("listings/", views.market, {"manage": True}, name="listings"),
     path("listings/new/", views.edit_listing, name="new"),
     path("listings/<int:pk>/edit/", views.edit_listing, name="edit"),

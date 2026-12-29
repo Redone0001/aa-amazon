@@ -53,6 +53,22 @@ def pending(user):
     return DiscordDelivery.objects.filter(user=user, state=State.PENDING).order_by("pk")
 
 
+def test_shopping_seeder_gets_purchase_and_teammate_gets_invite(
+    clock, offline, shared, seller, seeder, guild
+):
+    integration.link(guild, seeder, 500000000000000005)
+    orders.place_order(seller, checkout(seller), shared)
+    buyer_update = pending(seller).get()
+    invitation = pending(seeder).get()
+    clock.return_value += timedelta(minutes=30)
+    tasks.deliver_discord(buyer_update.pk)
+    tasks.deliver_discord(invitation.pk)
+    post, _ = offline
+    buyer_message, team_message = [c.kwargs["json"] for c in post.call_args_list[1::2]]
+    assert "Purchases" in str(buyer_message) and "Team queue" not in str(buyer_message)
+    assert "Team queue" in str(team_message) and "Purchases" not in str(team_message)
+
+
 def test_default_summary_per_user_and_order(
     client, buyer, seller, listing, clock, offline, django_capture_on_commit_callbacks
 ):

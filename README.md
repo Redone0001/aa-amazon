@@ -6,18 +6,18 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Version 0.10.0 groups Discord notifications into one private [summary](docs/discord-summary.png) every 30 minutes by default. Change the schedule in [Notifications](#notification-preferences). AA inbox notifications remain immediate.
+Version 0.11.0 adds [Buyer view](docs/screenshots/darkly/buyer-view.png) for seeders. Order from your own team and have another member handle delivery.
 
-**Upgrading from 0.9.0** requires migration `0009_discord_summaries`. Back up the database, install this release, run `python manage.py migrate aamazon`, collect static files and reload web processes, workers and Beat. Check that the existing Discord recovery task runs every minute. Existing notification switches stay in effect. The default applies to new updates. Messages already queued before the upgrade retain their original delivery type.
+**Upgrading from 0.10.0** requires a package update and reloading AA web processes and workers. The database schema, static assets and permission grants are unchanged. If upgrading from 0.9.0, also run `python manage.py migrate aamazon` for `0009_discord_summaries`, collect static files and verify that the Discord recovery task runs every minute.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.10.0-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.11.0-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.10.0) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.11.0) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.10.0/aa_amazon-0.10.0-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.11.0/aa_amazon-0.11.0-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -72,7 +72,11 @@ Open **History** to review completed, withdrawn and declined orders. They stay o
 
 **Admin setup.** Open **Admin → AAmazon → Seeding teams → Add seeding team**. Enter the public name buyers should see and select an existing AA group. Each group can back one team. Each seeder needs an active account with a main character, `aamazon.basic_access` and `aamazon.sell`. Linking a group changes no permissions. A seller can belong to multiple teams.
 
-**Shared catalogue.** In **AAmazon → Team seeding → Shared listings**, choose **New team listing**. You can also choose the team in **Sell as** when publishing a new listing. Everyone on the team can edit, pause, publish, restock and delete its offers. Buyers see one price, one delivery estimate and one available quantity. If another member enters the same item, fit, location, price and delivery time, AAmazon links to the existing offer. Edit its remaining stock to add units. A team member cannot buy or watch their own team's offer. Personal listings stay independent, including previously published offers.
+**Shared catalogue.** In **AAmazon → Team seeding → Shared listings**, choose **New team listing**. You can also choose the team in **Sell as** when publishing a new listing. Everyone on the team can edit, pause, publish, restock and delete its offers. Buyers see one price, one delivery estimate and one available quantity. If another member enters the same item, fit, location, price and delivery time, AAmazon links to the existing offer. Edit its remaining stock to add units. Personal listings stay independent, including previously published offers.
+
+**Buying from your team.** Select **Buyer view** beside the AAmazon heading in Marketplace or Team seeding. Use **Order** on a shared listing, choose your delivery character and quantity, then check **My orders** for the balance. Sold-out offers support **Notify me**. Another eligible seeder must be available to fulfil the order. The buyer cannot claim their own purchase, including through bulk claims. Your personal offers are hidden while shopping.
+
+Select **Seeder view** to bring back management controls. This choice lasts for the current AA session. Team notifications, permission grants and direct links to seeder tools keep working while you shop.
 
 **Delivery.** Checkout reserves stock once and starts the delivery and withdrawal clocks. Eligible team members get an invitation through their selected AA and Discord channels. The **Order queue** shows the item, quantity, total, location, reference and deadline alongside the buyer’s current AA main and corporation. Search by main or corporation, or copy the main’s name. If the main is missing, the queue shows “Main unavailable”. The selected delivery character and buyer notes stay private until claim. Select **Claim** before sending anything. Only the first successful claimant receives the delivery details and uses their own character or corporation contract sources. The buyer can see which seeder took the order.
 

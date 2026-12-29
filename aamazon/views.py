@@ -37,6 +37,32 @@ importer_only = permission_required(
     ("aamazon.basic_access", "aamazon.import_goods"), raise_exception=True
 )
 fulfiller = permissions_required(("aamazon.sell", "aamazon.import_goods"), raise_exception=True)
+BUYER_SESSION = "aamazon_buyer_view"
+
+
+def in_buyer_view(request):
+    """The switch changes navigation only. Deep links to seeder tools still work."""
+    return (
+        request.session.get(BUYER_SESSION) == request.user.pk
+        and teams.for_user(request.user).exists()
+    )
+
+
+@seller_only
+@not_while_impersonating
+@require_POST
+def switch_view(request):
+    mode = request.POST.get("view")
+    if mode not in ("buyer", "seeder") or not teams.for_user(request.user).exists():
+        raise PermissionDenied
+    if mode == "buyer":
+        request.session[BUYER_SESSION] = request.user.pk
+    else:
+        request.session.pop(BUYER_SESSION, None)
+    url = reverse("aamazon:market")
+    if request.GET:
+        url += "?" + request.GET.urlencode()
+    return redirect(url)
 
 
 def page(request, template, title, section, **context):
@@ -142,6 +168,7 @@ def notifications(request):
         "notifications",
         "Notifications",
         "notifications",
+        buyer_view=in_buyer_view(request),
         groups=groups,
         timing=timing,
         next_summary=schedules.next_slot(schedule, timezone.now()) if guild_id else None,
@@ -164,12 +191,17 @@ def listings():
 
 
 def available(user):
+    trading = teams.trading_ids(user.pk)
     return (
         listings()
-        .annotate(watching=Exists(StockWatch.objects.filter(listing_id=OuterRef("pk"), user=user)))
+        .annotate(
+            watching=Exists(StockWatch.objects.filter(listing_id=OuterRef("pk"), user=user)),
+            needs_teammate=Q(team_id__isnull=False) & ~Q(team_id__in=trading),
+        )
         .filter(
             Q(seller__is_active=True, seller__profile__main_character__isnull=False)
-            | Q(team_id__in=teams.trading_ids()),
+            | Q(team_id__in=trading)
+            | Q(team__in=teams.for_user(user)),
             active=True,
         )
     )
@@ -186,11 +218,14 @@ def market(request, manage=False, team_pk=None):
     if manage and not request.user.has_perm("aamazon.sell"):
         raise PermissionDenied
     team = None
+    buyer_view = not manage and in_buyer_view(request)
     if team_pk is not None:
         team = get_object_or_404(teams.for_user(request.user), pk=team_pk)
         items = listings().filter(team=team)
     elif manage:
         items = listings().filter(seller=request.user)
+    elif buyer_view:
+        items = available(request.user).exclude(seller=request.user)
     else:
         items = available(request.user).annotate(can_manage=teams.managed_by(request.user))
     query = request.GET.get("q", "").strip()[:120]
@@ -216,6 +251,7 @@ def market(request, manage=False, team_pk=None):
         team_tab="listings",
         items=paginate(request, items.defer("description"), per_page=50),
         manage=manage,
+        buyer_view=buyer_view,
         q=query,
         category=category,
         sort=sort,
@@ -365,14 +401,14 @@ def delete_listing(request, pk):
 @transaction.atomic
 def watch_stock(request, pk):
     item = get_object_or_404(Listing.objects.select_for_update(), pk=pk)
-    if teams.manages(item, request.user):
+    if item.seller_id == request.user.pk:
         raise PermissionDenied
     action = request.POST.get("action")
     if action == "unwatch":
         StockWatch.objects.filter(listing=item, user=request.user).delete()
         messages.success(request, "Stock alert cancelled.")
     elif action == "watch":
-        if not item.active or not teams.available(item):
+        if not item.active or not teams.available(item, buyer_id=request.user.pk):
             messages.info(request, "This listing is no longer available.")
             return redirect("aamazon:market")
         if not item.sold_out:
@@ -393,7 +429,7 @@ def watch_stock(request, pk):
 @not_while_impersonating
 def checkout(request, pk=None):
     item = get_object_or_404(available(request.user), pk=pk) if pk is not None else None
-    if item and teams.manages(item, request.user):
+    if item and item.seller_id == request.user.pk:
         raise PermissionDenied
     form_class = PurchaseForm if item else ImportForm
     form = form_class(
@@ -420,6 +456,7 @@ def checkout(request, pk=None):
         "checkout",
         ("Sold out" if item.sold_out else "Place order") if item else "Request import",
         "market" if item else "orders",
+        buyer_view=in_buyer_view(request),
         item=item,
         form=form,
         policy=MarketSettings.get_solo(),
@@ -638,6 +675,7 @@ def order_list(request, desk=False):
         "orders",
         "Import desk" if desk else "My orders",
         "desk" if desk else "orders",
+        buyer_view=not desk and role == "buyer" and in_buyer_view(request),
         items=paginate(request, items),
         desk=desk,
         registered=desk and ImporterRegistration.objects.filter(user=user).exists(),
@@ -693,6 +731,7 @@ def order_detail(request, pk, form=None):
         "order",
         order.reference,
         "desk" if quoting else "orders",
+        buyer_view=buyer and in_buyer_view(request),
         order=order,
         member_of_team=seller
         and order.team_id

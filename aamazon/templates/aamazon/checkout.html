@@ -30,7 +30,11 @@
             {% endif %}
         </section>
         <section class="market-panel">
-            {% if item.sold_out %}
+            {% if item.needs_teammate %}
+            <h3 class="h5 fw-bold mb-3">Needs another seeder</h3>
+            <p>You’re the only eligible seeder on this team. Another seeder must be available to fulfil your order.</p>
+            <a class="btn btn-outline-secondary" href="{% url 'aamazon:market' %}">Back to marketplace</a>
+            {% elif item.sold_out %}
             <h3 class="h5 fw-bold mb-3">{% if item.watching %}Stock alert on{% else %}Out of stock{% endif %}</h3>
             <p>One-time stock alerts use your <a href="{% url 'aamazon:notifications' %}#alerts">notification preferences</a>. An alert doesn’t reserve stock.</p>
             <input type="hidden" name="source" value="checkout">

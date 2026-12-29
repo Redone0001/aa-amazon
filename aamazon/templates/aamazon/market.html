@@ -57,6 +57,8 @@
                     </form>
                 {% elif item.can_manage %}
                     <a class="btn btn-sm btn-outline-primary" href="{% url 'aamazon:edit' item.pk %}">Edit</a>
+                {% elif item.needs_teammate %}
+                    <span class="small text-body-secondary">Needs another seeder</span>
                 {% elif item.sold_out %}
                     <form method="post" class="text-nowrap" action="{% url 'aamazon:watch_stock' item.pk %}">
                         {% csrf_token %}

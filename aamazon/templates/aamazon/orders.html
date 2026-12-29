@@ -24,7 +24,7 @@
     <p>View your quotes and imports in <a href="{% url 'aamazon:orders' %}?role=seller">Sales</a>.</p>
 {% else %}
     <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
-        {% if has_sales %}
+        {% if has_sales and not buyer_view %}
             <nav class="order-switch" aria-label="My role">
                 <a href="?role=buyer&amp;status={{ group }}" {% if role == 'buyer' %}aria-current="page"{% endif %}>Purchases</a>
                 <a href="?role=seller&amp;status={{ group }}" {% if role == 'seller' %}aria-current="page"{% endif %}>Sales</a>

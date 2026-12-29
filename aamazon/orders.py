@@ -120,15 +120,19 @@ def stock_changed(listing):
     watches = StockWatch.objects.filter(listing=listing)
     if not watches.exists():
         return
-    excluded = (
+    # A team member can buy from any other eligible seeder. Resolve the roster once.
+    sellers = (
         {member.pk for member in teams.members(listing.team)}
         if listing.team_id
         else {listing.seller_id}
     )
     users = [
         watch.user
-        for watch in watches.select_related("user__profile__state").exclude(user_id__in=excluded)
-        if watch.user.is_active and watch.user.has_perm("aamazon.basic_access")
+        for watch in watches.select_related("user__profile__state")
+        if sellers
+        and sellers != {watch.user_id}
+        and watch.user.is_active
+        and watch.user.has_perm("aamazon.basic_access")
     ]
     watches.delete()
     choices = preferences.choices_for([user.pk for user in users])
@@ -201,16 +205,16 @@ def place_order(user, data, listing=None):
         if previous:
             return previous
         check_revision(current, listing.revision)
-        if teams.manages(current, user):
+        if current.seller_id == user.pk:
             raise PermissionDenied
         order.listing = current
         if current.team_id:
             order.team = current.team
-            seeders = teams.members(current.team)
+            seeders = teams.members(current.team, buyer_id=user.pk)
             if not seeders:
-                raise ValidationError("This team has no available seeders.")
+                raise ValidationError("Another eligible seeder is needed to fulfil this order.")
         else:
-            if not teams.available(current):
+            if not teams.available(current, buyer_id=user.pk):
                 raise ValidationError("This seller is no longer available.")
             order.seller = current.seller
             order.seller_name = current.seller_name
@@ -406,7 +410,7 @@ def change_order(user, pk, revision, action, terms=None):
         message = "Quote declined." if buyer else "Quote retracted."
         kind = Notice.QUOTE_DECLINED if buyer else Notice.RETRACTED
     elif action == "return_to_team" and seller and order.can_return_to_team:
-        seeders = [member for member in teams.members(order.team) if member.pk != order.buyer_id]
+        seeders = teams.members(order.team, buyer_id=order.buyer_id)
         if not seeders:
             raise ValidationError("There are no eligible team members to claim this order.")
         order.seller = order.claimed_at = None

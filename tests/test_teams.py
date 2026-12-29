@@ -47,10 +47,8 @@ def test_one_offer_and_shared_control(client, team, seller, seeder, buyer, listi
     assert not client.get(path("listings")).context["items"]
     assert list(client.get(path("team_listings", team.pk)).context["items"]) == [item]
     assert client.get(path("edit", listing.pk)).status_code == 404
-    assert client.get(path("checkout", item.pk)).status_code == 403
-    assert client.post(path("watch_stock", item.pk), {"action": "watch"}).status_code == 403
-    with pytest.raises(PermissionDenied):
-        buy(seller, item)
+    assert client.get(path("checkout", item.pk)).status_code == 200
+    assert path("edit", item.pk).encode() in client.get(path("market")).content
     form = LISTING | {"revision": 1, "previous_stock": 5, "stock": 7, "amount": 2}
     assert client.post(path("edit", item.pk), form).url == path("team_listings", team.pk)
     client.force_login(seller)
@@ -72,6 +70,122 @@ def test_one_offer_and_shared_control(client, team, seller, seeder, buyer, listi
         path("delete", item.pk), {"revision": 3, "open_orders": 0, "confirm": "delete"}
     ).url == path("team_listings", team.pk)
     assert Listing.objects.get() == listing
+
+
+def test_buyer_view_and_return_to_seeding(client, seller, buyer, team, shared):
+    switch = path("switch_view")
+    client.force_login(buyer)
+    assert b"Buyer view" not in client.get(path("market")).content
+    assert client.post(switch, {"view": "buyer"}).status_code == 403
+    client.force_login(seller)
+    assert client.get(switch).status_code == 405
+    assert client.post(switch, {"view": "bogus"}).status_code == 403
+    protected = Client(enforce_csrf_checks=True)
+    protected.force_login(seller)
+    assert protected.post(switch, {"view": "buyer"}).status_code == 403
+    for url in (path("market"), path("team", team.pk), path("team_listings", team.pk)):
+        assert b"Buyer view" in client.get(url).content
+    filters = "?q=Scimitar&category=ship&sort=price"
+    response = client.post(switch + filters, {"view": "buyer"}, follow=True)
+    assert response.redirect_chain == [(path("market") + filters, 302)]
+    assert b"Seeder view" in response.content
+    assert path("checkout", shared.pk).encode() in response.content
+    for control in (b"Team seeding", b"My listings", b"Contract sync", b">Edit<", b"New listing"):
+        assert control not in response.content
+    for url in (path("market"), path("checkout", shared.pk), path("orders"), path("notifications")):
+        page = client.get(url)
+        assert b"Seeder view" in page.content and b"My role" not in page.content
+    # A queue link from Discord works even while shopping.
+    assert b"Shared listings" in client.get(path("team", team.pk)).content
+    page = client.post(switch, {"view": "seeder"}, follow=True)
+    assert path("edit", shared.pk).encode() in page.content and b"Team seeding" in page.content
+    client.post(switch, {"view": "buyer"})
+    team.group.user_set.remove(seller)
+    assert b"Seeder view" not in client.get(path("market")).content
+    assert client.post(switch, {"view": "buyer"}).status_code == 403
+
+
+def test_buy_from_teammate_and_prevent_self_claim(
+    client, seller, seeder, team, shared, django_capture_on_commit_callbacks
+):
+    client.force_login(seeder)
+    client.post(path("switch_view"), {"view": "buyer"})
+    data = checkout(client, shared, seeder, quantity=3)
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client.post(path("checkout", shared.pk), data, follow=True)
+        retry = client.post(path("checkout", shared.pk), data)
+    order = Order.objects.get()
+    assert retry.url == path("order", order.pk) and b"Seeder view" in response.content
+    assert order.buyer == seeder and order.needs_seeder and order.total == 375000000
+    assert Listing.objects.get().stock == 2
+    assert Notification.objects.get().user == seller
+    purchases = client.get(path("orders"))
+    assert purchases.context["payment"]["total"] == order.total
+    assert list(purchases.context["items"]) == [order]
+    client.post(path("switch_view"), {"view": "seeder"})
+    queue = client.get(path("team", team.pk))
+    assert queue.context["claims"] is None and queue.context["team_waiting"] == 0
+    claim = path("claim", team.pk, order.pk)
+    assert client.post(claim, {"revision": 1}).status_code == 403
+    with pytest.raises(PermissionDenied):
+        orders.claim_orders(seeder, team.pk, {order.pk: 1})
+    client.force_login(seller)
+    assert client.post(claim, {"revision": 1}).url == path("order", order.pk)
+    order.refresh_from_db()
+    assert order.seller == seller
+
+
+def test_personal_self_orders_stay_blocked(client, seller, team, listing):
+    client.force_login(seller)
+    client.post(path("switch_view"), {"view": "buyer"})
+    assert not client.get(path("market")).context["items"]
+    assert client.get(path("checkout", listing.pk)).status_code == 403
+    assert client.post(path("watch_stock", listing.pk), {"action": "watch"}).status_code == 403
+    with pytest.raises(PermissionDenied):
+        buy(seller, listing)
+
+
+def test_last_other_seeder_leaves_during_checkout(client, seller, seeder, team, shared, buyer):
+    client.force_login(seeder)
+    client.post(path("switch_view"), {"view": "buyer"})
+    url = path("checkout", shared.pk)
+    data = checkout(client, shared, seeder)
+    team.group.user_set.add(buyer)  # Membership without seller permission is insufficient.
+    team.group.user_set.remove(seller)
+    market = client.get(path("market"))
+    assert b"Needs another seeder" in market.content and url.encode() not in market.content
+    assert b"Place order</button>" not in client.get(url).content
+    assert b"Another eligible seeder" in client.post(url, data).content
+    with pytest.raises(ValidationError, match="Another eligible seeder"):
+        buy(seeder, shared)
+    assert not Order.objects.exists() and Listing.objects.get().stock == 5
+    client.force_login(buyer)
+    assert url.encode() in client.get(path("market")).content
+    assert buy(buyer, shared).needs_seeder
+
+
+def test_teammate_can_watch_shared_stock(
+    client, seller, seeder, team, shared, django_capture_on_commit_callbacks
+):
+    client.force_login(seeder)
+    client.post(path("switch_view"), {"view": "buyer"})
+    shared.stock = 0
+    shared.save()
+    assert b"Notify me" in client.get(path("market")).content
+    watch = path("watch_stock", shared.pk)
+    client.post(watch, {"action": "watch"})
+    assert StockWatch.objects.get().user == seeder
+    team.group.user_set.remove(seller)
+    client.post(watch, {"action": "unwatch"})
+    client.post(watch, {"action": "watch"})
+    assert not StockWatch.objects.exists()
+    team.group.user_set.add(seller)
+    client.post(watch, {"action": "watch"})
+    shared.stock = 1
+    shared.save()
+    with django_capture_on_commit_callbacks(execute=True):
+        orders.stock_changed(shared)
+    assert Notification.objects.get().user == seeder and not StockWatch.objects.exists()
 
 
 def test_team_membership_and_permissions_required(client, team, seller, shared, buyer):

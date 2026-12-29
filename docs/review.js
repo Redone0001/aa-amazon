@@ -12,6 +12,7 @@ const screens = [
     ["summary", "Sales summary", "Sellers can compare units and orders in the pipeline with completed sales."],
     ["team-new", "List for a team", "Publish under a shared team name with one price, delivery estimate and stock count."],
     ["team-listings", "Shared listings", "Each authorised seeder can manage the same offers and remaining units."],
+    ["buyer-view", "Buyer view", "Order from your team as a buyer. Another eligible seeder claims and delivers the order."],
     ["team-order", "Order from a team", "The buyer’s stock is reserved while the team chooses who will deliver."],
     ["team-queue", "Team queue", "Claim individual orders, every order for one listing or all matching orders across every page."],
     ["combine", "My contracts", "Check grouped items, quantities and notes. Prepare a single contract or send orders separately."],

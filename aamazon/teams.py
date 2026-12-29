@@ -33,16 +33,20 @@ def candidates(team):
     )
 
 
-def members(team):
-    return [person for person in candidates(team) if eligible(person)]
+def members(team, *, buyer_id=None):
+    return [person for person in candidates(team) if person.pk != buyer_id and eligible(person)]
 
 
-def trading_ids():
-    """Hide offers from teams with no eligible seller. Recheck when reserving stock."""
+def can_supply(team, buyer_id):
+    return any(person.pk != buyer_id and eligible(person) for person in candidates(team))
+
+
+def trading_ids(buyer_id):
+    """Only another pilot can fulfil a purchase. Recheck when reserving stock."""
     listed = SeedingTeam.objects.filter(
         listing__active=True, listing__deleted_at__isnull=True, group__isnull=False
     ).distinct()
-    return [team.pk for team in listed if any(eligible(person) for person in candidates(team))]
+    return [team.pk for team in listed if can_supply(team, buyer_id)]
 
 
 def matching_offer(team, fields, exclude_pk=None):
@@ -66,13 +70,7 @@ def managed_by(user):
     return Q(seller=user) | Q(team__in=for_user(user))
 
 
-def manages(listing, user):
+def available(listing, *, buyer_id):
     if listing.team_id:
-        return for_user(user).filter(pk=listing.team_id).exists()
-    return listing.seller_id == user.pk
-
-
-def available(listing):
-    if listing.team_id:
-        return any(eligible(person) for person in candidates(listing.team))
-    return eligible(listing.seller)
+        return can_supply(listing.team, buyer_id)
+    return listing.seller_id != buyer_id and eligible(listing.seller)

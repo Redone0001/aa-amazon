@@ -12,11 +12,25 @@
 {% block content %}
 <div class="aamazon">
     <div class="d-flex align-items-center flex-wrap gap-3 justify-content-between mb-3">
-        <h1 class="h2 m-0 fw-bold"><i class="fa-solid fa-store me-2" aria-hidden="true"></i>AAmazon</h1>
+        <div class="d-flex align-items-center flex-wrap gap-3">
+            <h1 class="h2 m-0 fw-bold"><i class="fa-solid {% if buyer_view %}fa-cart-shopping{% else %}fa-store{% endif %} me-2" aria-hidden="true"></i>AAmazon</h1>
+            {% if user_teams %}
+                {% if items != None or team_tab or buyer_view %}
+                    <form method="post" action="{% url 'aamazon:switch_view' %}{% if section == 'market' and items != None %}{% querystring %}{% endif %}">
+                        {% csrf_token %}
+                        {% if buyer_view %}
+                            <button class="btn btn-sm btn-outline-primary" name="view" value="seeder"><i class="fa-solid fa-people-group me-2" aria-hidden="true"></i>Seeder view</button>
+                        {% else %}
+                            <button class="btn btn-sm btn-outline-primary" name="view" value="buyer"><i class="fa-solid fa-cart-shopping me-2" aria-hidden="true"></i>Buyer view</button>
+                        {% endif %}
+                    </form>
+                {% endif %}
+            {% endif %}
+        </div>
         {% if items != None %}
             <div class="market-actions d-flex gap-2">
                 <a class="btn btn-outline-primary" href="{% url 'aamazon:import' %}"><i class="fa-solid fa-truck-fast me-2"></i>Request import</a>
-                {% if perms.aamazon.sell %}
+                {% if perms.aamazon.sell and not buyer_view %}
                     <a class="btn btn-primary" href="{% if team %}{% url 'aamazon:team_new' team.pk %}{% else %}{% url 'aamazon:new' %}{% endif %}"><i class="fa-solid fa-plus me-2"></i>{% if team %}New team listing{% else %}New listing{% endif %}</a>
                 {% endif %}
             </div>
@@ -25,15 +39,15 @@
     <nav class="market-nav mb-4" aria-label="AAmazon">
         <a {% if section == "market" %}aria-current="page"{% endif %} href="{% url 'aamazon:market' %}">Marketplace</a>
         <a {% if section == "orders" %}aria-current="page"{% endif %} href="{% url 'aamazon:orders' %}">My orders</a>
-        {% if perms.aamazon.sell %}
+        {% if perms.aamazon.sell and not buyer_view %}
             <a {% if section == "summary" %}aria-current="page"{% endif %} href="{% url 'aamazon:summary' %}">Summary</a>
             <a {% if section == "listings" %}aria-current="page"{% endif %} href="{% url 'aamazon:listings' %}">My listings</a>
             {% if user_teams %}<a {% if section == "team" %}aria-current="page"{% endif %} href="{% url 'aamazon:team' team_inbox.pk %}">Team seeding{% if team_waiting %} <span class="badge rounded-pill text-bg-primary">{{ team_waiting }}</span>{% endif %}</a>{% endif %}
         {% endif %}
-        {% if perms.aamazon.import_goods %}
+        {% if perms.aamazon.import_goods and not buyer_view %}
             <a {% if section == "desk" %}aria-current="page"{% endif %} href="{% url 'aamazon:desk' %}">Import desk{% if import_count %} <span class="badge rounded-pill text-bg-primary ms-1">{{ import_count }}</span>{% endif %}</a>
         {% endif %}
-        {% if fulfiller %}
+        {% if fulfiller and not buyer_view %}
             <a {% if section == "sources" %}aria-current="page"{% endif %} href="{% url 'aamazon:sources' %}">Contract sync</a>
         {% endif %}
         <a {% if section == "notifications" %}aria-current="page"{% endif %} href="{% url 'aamazon:notifications' %}"><i class="fa-solid fa-bell me-1" aria-hidden="true"></i>Notifications</a>

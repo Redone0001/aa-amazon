@@ -205,12 +205,7 @@ def recipient(delivery):
 def eligible_event_time(delivery, user):
     if delivery.restock_id:
         listing = delivery.restock
-        if (
-            not listing.active
-            or listing.sold_out
-            or teams.manages(listing, user)
-            or not teams.available(listing)
-        ):
+        if not listing.active or listing.sold_out or not teams.available(listing, buyer_id=user.pk):
             return None
         occurred_at = delivery.restocked_at
     else:

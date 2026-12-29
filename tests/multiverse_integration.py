@@ -166,16 +166,19 @@ def test_muted_team_order_and_revoked_access(guild, shared, team, buyer, seeder,
     offline[0].assert_not_called()
 
 
-def test_team_watch_suppresses_alert_after_joining(guild, shared, team, buyer, seller, offline):
+@pytest.mark.parametrize("alone", [False, True])
+def test_team_watch_requires_another_seeder(guild, shared, team, buyer, seller, offline, alone):
     StockWatch.objects.create(user=buyer, listing=shared)
     orders.stock_changed(shared)
     alert = DiscordDelivery.objects.get()
     buyer.user_permissions.add(seller.user_permissions.get(codename="sell"))
     team.group.user_set.add(buyer)
+    if alone:
+        team.group.user_set.set([buyer])
     tasks.deliver_discord(alert.pk)
     alert.refresh_from_db()
-    assert alert.state == State.SKIPPED and not alert.payload
-    offline[0].assert_not_called()
+    assert alert.state == (State.SKIPPED if alone else State.SENT)
+    assert offline[0].call_count == (0 if alone else 2)
 
 
 def test_link_status_and_channel_settings(
