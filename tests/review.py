@@ -330,12 +330,32 @@ def test_market_theme(live_server, settings, theme, width, height):
         purchases.check()
         if apps.is_installed("aadiscordmultiverse"):
             assert sales_dm.is_checked()
+            timing = page.get_by_label("Discord delivery", exact=True)
+            assert timing.input_value() == "interval"
+            assert page.locator("#id_discord-minutes").input_value() == "30"
+            timing.select_option("daily")
+            page.locator("#id_discord-times").fill("08:00, 19:00")
+            assert not page.locator("#id_discord-minutes").is_visible()
+            timing.select_option("window")
+            page.locator("#id_discord-minutes").fill("45")
+            page.locator("#id_discord-start").fill("18:00")
+            page.locator("#id_discord-end").fill("02:00")
+            assert not page.locator("#id_discord-times").is_visible()
             sales_dm.uncheck()
         page.locator("[data-notification-form] button[type=submit]").click()
         page.get_by_text("Notification preferences saved.", exact=False).wait_for()
         assert placement.is_checked() and purchases.is_checked()
         assert page.locator('#sales [data-channel="discord"]:checked').count() == 0
+        if apps.is_installed("aadiscordmultiverse"):
+            visit("notifications")
+            assert timing.input_value() == "window"
+            assert page.locator("#id_discord-start").input_value() == "18:00"
+            assert page.locator("#id_discord-end").input_value() == "02:00"
+            capture("schedule")
         page.get_by_role("button", name="Restore defaults").click()
+        if apps.is_installed("aadiscordmultiverse"):
+            assert timing.input_value() == "interval"
+            assert page.locator("#id_discord-minutes").input_value() == "30"
         assert not placement.is_checked() and purchases.evaluate("el => el.indeterminate")
         page.locator("[data-notification-form] button[type=submit]").click()
         page.get_by_text("Notification preferences saved.", exact=False).wait_for()

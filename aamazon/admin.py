@@ -45,6 +45,7 @@ class DiscordDeliveryAdmin(admin.ModelAdmin):
         "user",
         "event_title",
         "state",
+        "digest_at",
         "attempts",
         "delivered_at",
         "next_attempt_at",

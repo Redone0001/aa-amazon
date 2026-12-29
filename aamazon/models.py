@@ -57,6 +57,7 @@ class NotificationPreference(models.Model):
         related_name="aamazon_notifications",
     )
     overrides = models.JSONField(default=dict)
+    discord_schedule = models.JSONField(null=True, blank=True)
     revision = models.PositiveIntegerField(default=0)
 
     class Meta:
@@ -324,7 +325,7 @@ class OrderEvent(models.Model):
 
 
 class DiscordDelivery(models.Model):
-    """One private message per event and AA user. Only pending deliveries retain the payload."""
+    """One event per recipient. Scheduled events share one private summary when due."""
 
     class State(models.TextChoices):
         PENDING = "pending", "Pending"
@@ -342,6 +343,8 @@ class DiscordDelivery(models.Model):
     state = models.CharField(max_length=8, choices=State, default=State.PENDING)
     attempts = models.PositiveSmallIntegerField(default=0)
     next_attempt_at = models.DateTimeField(default=timezone.now, null=True, db_index=True)
+    digest_at = models.DateTimeField(null=True, db_index=True)
+    digest_key = models.PositiveBigIntegerField(null=True, db_index=True)
     delivered_at = models.DateTimeField(null=True)
     detail = models.CharField(max_length=120, blank=True)
 

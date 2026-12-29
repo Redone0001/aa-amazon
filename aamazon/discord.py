@@ -10,13 +10,32 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
-from . import __version__, preferences, teams
+from . import __version__, preferences, schedules, teams
 from .embeds import Notice, message_payload, restock_payload
-from .models import DiscordDelivery, ImporterRegistration, MarketSettings, Status
+from .models import (
+    DiscordDelivery,
+    ImporterRegistration,
+    MarketSettings,
+    NotificationPreference,
+    Status,
+)
 
 logger = logging.getLogger(__name__)
 State = DiscordDelivery.State
 MAX_ATTEMPTS = 5
+
+
+def delivery_times(user_ids):
+    now = timezone.now()
+    custom = dict(
+        NotificationPreference.objects.filter(user_id__in=user_ids).values_list(
+            "user_id", "discord_schedule"
+        )
+    )
+    return {
+        user_id: schedules.next_slot(custom.get(user_id) or schedules.DEFAULT, now)
+        for user_id in user_ids
+    }
 
 
 def queue_event(event, kind, *, recipient_ids=None, choices=None):
@@ -43,6 +62,7 @@ def _enqueue(event, kind, recipient_ids, choices):
         recipient_ids = (order.buyer_id, order.seller_id)
     if choices is None:
         choices = preferences.choices_for(recipient_ids)
+    due = delivery_times(recipient_ids)
     payloads = {}
     for user_id in recipient_ids:
         if user_id is None or not preferences.discord_enabled(
@@ -50,7 +70,8 @@ def _enqueue(event, kind, recipient_ids, choices):
         ):
             continue
         buyer = user_id == order.buyer_id
-        if buyer not in payloads:
+        slot = due[user_id]
+        if slot is None and buyer not in payloads:
             payloads[buyer] = message_payload(event, kind, buyer=buyer)
         delivery, created = DiscordDelivery.objects.get_or_create(
             event=event,
@@ -58,10 +79,12 @@ def _enqueue(event, kind, recipient_ids, choices):
             defaults={
                 "guild_id": guild_id,
                 "kind": kind.name,
-                "payload": payloads[buyer],
+                "payload": {} if slot else payloads[buyer],
+                "digest_at": slot,
+                "next_attempt_at": slot or timezone.now(),
             },
         )
-        if created:
+        if created and slot is None:
             transaction.on_commit(lambda pk=delivery.pk: deliver_discord.delay(pk), robust=True)
 
 
@@ -77,17 +100,24 @@ def queue_restock(listing, users):
             if not guild_id:
                 return
             when = timezone.now()
+            due = delivery_times([user.pk for user in users])
             payload = restock_payload(listing, when)
             for user in users:
+                slot = due[user.pk]
                 delivery = DiscordDelivery.objects.create(
                     user=user,
                     restock=listing,
                     restocked_at=when,
                     guild_id=guild_id,
                     kind="RESTOCK",
-                    payload=payload,
+                    digest_at=slot,
+                    next_attempt_at=slot or when,
+                    payload={} if slot else payload,
                 )
-                transaction.on_commit(lambda pk=delivery.pk: deliver_discord.delay(pk), robust=True)
+                if slot is None:
+                    transaction.on_commit(
+                        lambda pk=delivery.pk: deliver_discord.delay(pk), robust=True
+                    )
     except Exception as exc:
         logger.error(
             "Could not queue stock alert for listing %s (%s)", listing.pk, type(exc).__name__
@@ -100,10 +130,11 @@ def ready_deliveries():
         user_id=OuterRef("user_id"),
         event__order_id=OuterRef("event__order_id"),
         event_id__lt=OuterRef("event_id"),
+        digest_at=None,
         state=State.PENDING,
     )
     return DiscordDelivery.objects.filter(
-        ~Exists(earlier), state=State.PENDING, next_attempt_at__lte=timezone.now()
+        ~Exists(earlier), digest_at=None, state=State.PENDING, next_attempt_at__lte=timezone.now()
     )
 
 
@@ -113,7 +144,7 @@ def claim(pk):
     # Lock only the delivery row. A restock has no related order to lock.
     delivery = (
         DiscordDelivery.objects.select_for_update()
-        .filter(pk=pk, state=State.PENDING, next_attempt_at__lte=timezone.now())
+        .filter(pk=pk, state=State.PENDING, digest_at=None, next_attempt_at__lte=timezone.now())
         .first()
     )
     if delivery is None or (delivery.event_id and not ready_deliveries().filter(pk=pk).exists()):
@@ -124,7 +155,7 @@ def claim(pk):
     return delivery
 
 
-def linked_uid(user, guild_id, *, occurred_at=None):
+def linked_account(user, guild_id):
     """Resolve the same unambiguous activated account for delivery and settings status."""
     if not apps.is_installed("aadiscordmultiverse"):
         return None
@@ -144,7 +175,7 @@ def linked_uid(user, guild_id, *, occurred_at=None):
     if len(links) != 1:
         return None
     uid, activated = links[0]
-    if uid <= 0 or (occurred_at is not None and activated > occurred_at):
+    if uid <= 0:
         return None
     if (
         MultiDiscordUser.objects.filter(guild_id=guild_id, uid=uid, activated__isnull=False)
@@ -152,13 +183,26 @@ def linked_uid(user, guild_id, *, occurred_at=None):
         .exists()
     ):
         return None
-    return uid
+    return uid, activated
+
+
+def linked_uid(user, guild_id, *, occurred_at=None):
+    account = linked_account(user, guild_id)
+    if not account or (occurred_at is not None and account[1] > occurred_at):
+        return None
+    return account[0]
 
 
 def recipient(delivery):
     if MarketSettings.get_solo().discord_guild_id != delivery.guild_id:
         return None
-    user = delivery.user
+    occurred_at = eligible_event_time(delivery, delivery.user)
+    if occurred_at:
+        return linked_uid(delivery.user, delivery.guild_id, occurred_at=occurred_at)
+    return None
+
+
+def eligible_event_time(delivery, user):
     if delivery.restock_id:
         listing = delivery.restock
         if (
@@ -174,7 +218,7 @@ def recipient(delivery):
         if not can_receive_order(delivery, user):
             return None
 
-    return linked_uid(user, delivery.guild_id, occurred_at=occurred_at)
+    return occurred_at
 
 
 def can_receive_order(delivery, user):
@@ -238,7 +282,7 @@ def rate_limit_delay(response):
         return 60
 
 
-def send_message(delivery, uid):
+def send_message(payload, uid, nonce):
     import requests
     from aadiscordmultiverse.app_settings import DISCORD_BOT_TOKEN
     from aadiscordmultiverse.discord_client.app_settings import DISCORD_API_BASE_URL
@@ -282,7 +326,7 @@ def send_message(delivery, uid):
 
     post(
         f"/channels/{channel_id}/messages",
-        {**delivery.payload, "nonce": f"aam-{delivery.pk}", "enforce_nonce": True},
+        {**payload, "nonce": nonce, "enforce_nonce": True},
     )
 
 
@@ -292,6 +336,18 @@ def send_delivery(pk):
         return
     lease = DiscordDelivery.objects.filter(pk=pk, state=State.PENDING, attempts=delivery.attempts)
     try:
+        if delivery.attempts > 1:
+            # A user can select quiet hours while an immediate DM is awaiting a retry.
+            schedule = (
+                NotificationPreference.objects.filter(user_id=delivery.user_id)
+                .values_list("discord_schedule", flat=True)
+                .first()
+            )
+            now = timezone.now()
+            allowed = schedules.allowed_at(schedule or schedules.DEFAULT, now)
+            if allowed > now:
+                lease.update(next_attempt_at=allowed, attempts=delivery.attempts - 1)
+                return
         if delivery.attempts > MAX_ATTEMPTS:
             raise SendError("Retry limit reached")
         choices = preferences.choices_for([delivery.user_id]).get(delivery.user_id, {})
@@ -301,7 +357,7 @@ def send_delivery(pk):
         elif (uid := recipient(delivery)) is None:
             state, detail = State.SKIPPED, "No eligible Multiverse link or access changed"
         else:
-            send_message(delivery, uid)
+            send_message(delivery.payload, uid, f"aam-{delivery.pk}")
             state, detail = State.SENT, ""
     except SendError as exc:
         state, detail = State.FAILED, str(exc)

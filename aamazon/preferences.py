@@ -2,7 +2,9 @@
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
+from . import schedules
 from .models import DiscordDelivery, NotificationPreference
 
 # AA historically notified the other party and both parties for ESI events.
@@ -100,7 +102,7 @@ def controls(groups, choices, *, discord_available):
 
 
 @transaction.atomic
-def save(user, revision, fields, selected):
+def save(user, revision, fields, selected, *, schedule=None):
     """Merge visible controls only. Never reset hidden roles or a disabled Discord channel."""
     record, _ = NotificationPreference.objects.select_for_update().get_or_create(user=user)
     if record.revision != revision:
@@ -110,8 +112,11 @@ def save(user, revision, fields, selected):
             record.overrides.pop(key, None)
         else:
             record.overrides[key] = key in selected
+    changed = schedule is not None and schedule != (record.discord_schedule or schedules.DEFAULT)
+    if changed:
+        record.discord_schedule = schedule if schedule != schedules.DEFAULT else None
     record.revision += 1
-    record.save(update_fields=["overrides", "revision"])
+    record.save(update_fields=["overrides", "revision", "discord_schedule"])
 
     # A muted notification must not come back if the user later re-enables it.
     pending = DiscordDelivery.objects.filter(user=user, state=DiscordDelivery.State.PENDING)
@@ -127,3 +132,8 @@ def save(user, revision, fields, selected):
             next_attempt_at=None,
             detail="Disabled in notification preferences",
         )
+    if changed:
+        # Send an existing backlog once, even if the user switches to immediate DMs.
+        now = timezone.now()
+        due = schedules.next_slot(schedule, now) or now
+        pending.filter(attempts=0).update(digest_at=due, next_attempt_at=due)

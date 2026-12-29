@@ -96,6 +96,7 @@ code,.date {background:#232428; border-radius:4px; padding:1px 3px; font-size:.9
 const select = document.querySelector('#event');
 const messages = document.querySelector('#messages');
 const screens = {
+    SUMMARY:['orders','combine'],
     PLACED:['receipt','delivery'], CONTRACT:['sent','delivery'], COMPLETED:['orders','orders'],
     TEAM_ORDER:['team-order','team-queue'], CLAIMED:['receipt','delivery'], RETURNED:['team-order','team-queue'],
     REOPENED:['receipt','delivery'], CONFIRMATION:['receipt','delivery'], CONFIRMED:['orders','orders'],
@@ -154,11 +155,17 @@ function render(index) {
         get('h2').append(i ? role : 'Buyer',element('span',recipient));
         messages.append(panel);
         const embed = payload.embeds[0], sent = new Date(embed.timestamp);
-        const button = payload.components[0].components[0];
+        const [button,...extra] = payload.components[0].components;
         get('time').textContent = 'Today at ' + sent.toISOString().slice(11,16);
         get('.embed').style.setProperty('--accent','#' + embed.color.toString(16).padStart(6,'0'));
         get('.author').textContent = embed.author.name;
         get('.title').textContent = embed.title;
+        for (const other of extra) {
+            const action = get('.action').cloneNode(true);
+            action.prepend(other.label);
+            action.href = 'review.html#team-queue';
+            get('article').append(action);
+        }
         get('.action').prepend(button.label);
         get('.title').href = get('.action').href = 'review.html#' + screens[key][i];
         formatted(get('.description'),embed.description,sent);

@@ -22,8 +22,25 @@
             });
             return {master, inputs};
         });
-        const dirty = () => switches.some(input => input.checked !== input.defaultChecked);
+        const timing = preferences.querySelector("[data-discord-timing]");
+        const fields = [...preferences.querySelectorAll("[data-timing]")].map(container => {
+            const input = container.querySelector("select, input");
+            return {container, input, name: container.dataset.timing, original: input.value};
+        });
+        const timingChanged = () => fields.some(({input, original}) => !input.disabled && input.value !== original);
+        const dirty = () => timingChanged() || switches.some(input => input.checked !== input.defaultChecked);
         const update = () => {
+            if (timing) {
+                const mode = timing.querySelector("select").value;
+                const active = {immediate: [], interval: ["minutes"], daily: ["times"], window: ["minutes", "start", "end"]};
+                for (const {container, input, name} of fields) {
+                    input.disabled = container.hidden = name !== "mode" && !active[mode]?.includes(name);
+                }
+                for (const hint of timing.querySelectorAll("[data-mode-help]")) {
+                    hint.hidden = hint.dataset.modeHelp !== mode;
+                }
+                timing.querySelector("[data-current-slot]").hidden = timingChanged();
+            }
             for (const {master, inputs} of columns) {
                 const count = inputs.filter(input => input.checked).length;
                 master.checked = count === inputs.length;
@@ -34,8 +51,12 @@
         defaults.hidden = false;
         defaults.addEventListener("click", () => {
             for (const input of switches) input.checked = input.dataset.default === "on";
+            for (const {input, name} of fields) {
+                input.value = {mode: "interval", minutes: "30", times: "", start: "08:00", end: "22:00"}[name];
+            }
             update();
         });
+        timing?.addEventListener("input", update);
         preferences.addEventListener("change", update);
         const warn = event => {
             if (dirty()) {

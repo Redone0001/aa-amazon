@@ -11,7 +11,7 @@ from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
-from aamazon import contracts, discord, fulfillment, orders, tasks
+from aamazon import contracts, discord, fulfillment, orders, schedules, tasks
 from aamazon.embeds import Notice
 from aamazon.models import (
     DiscordDelivery,
@@ -42,7 +42,9 @@ def reply(status=200, **body):
 
 @pytest.fixture(autouse=True)
 def offline():
+    """These cases exercise the immediate DM option. Summary tests use the site default."""
     with (
+        patch.object(schedules, "DEFAULT", {"mode": "immediate"}),
         patch("requests.post", return_value=reply(id="444")) as post,
         patch.object(tasks.deliver_discord, "delay") as delay,
     ):

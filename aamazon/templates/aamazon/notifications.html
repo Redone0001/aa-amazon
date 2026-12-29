@@ -1,4 +1,5 @@
 {% extends "aamazon/base.html" %}
+{% load tz %}
 {% block market_content %}
 <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
     <h2 class="h4 fw-bold m-0">Notification preferences</h2>
@@ -15,6 +16,32 @@
     {% csrf_token %}
     <input type="hidden" name="scope" value="{{ scope }}">
     <input type="hidden" name="action" value="save">
+    {% if discord_enabled %}
+        <section class="notice-panel discord-timing mb-3" aria-labelledby="timing-heading" data-discord-timing>
+            <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
+                <h3 class="h6 fw-bold m-0" id="timing-heading"><i class="fa-brands fa-discord me-1" aria-hidden="true"></i>Discord schedule</h3>
+                <span class="small text-body-secondary" data-current-slot>
+                    {% if next_summary %}Next summary · {{ next_summary|utc|date:"j M, H:i" }} UTC{% else %}Immediate DMs{% endif %}
+                </span>
+            </div>
+            <div class="timing-fields">
+                {% for field in timing %}
+                    <div class="timing-{{ field.name }}" data-timing="{{ field.name }}">
+                        <label class="form-label small" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                        {{ field }}
+                        {% for error in field.errors %}<div class="small text-danger mt-1" role="alert">{{ error }}</div>{% endfor %}
+                    </div>
+                {% endfor %}
+            </div>
+            <div class="small text-body-secondary mt-2">
+                <span data-mode-help="interval">One DM per interval, only when there are updates.</span>
+                <span data-mode-help="daily">Enter one or more EVE times separated by commas.</span>
+                <span data-mode-help="window">Outside this window, updates wait for the next opening. Overnight windows work too.</span>
+                <span data-mode-help="immediate">Receive a separate DM for each enabled event.</span>
+                AA inbox notifications stay immediate.
+            </div>
+        </section>
+    {% endif %}
     <div class="notice-grid">
         {% for group in groups %}
         <section class="notice-panel" id="{{ group.title|lower }}" aria-labelledby="{{ group.title|lower }}-heading">

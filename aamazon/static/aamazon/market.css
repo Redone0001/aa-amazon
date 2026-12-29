@@ -357,6 +357,15 @@
     .aamazon .market-results td:last-child form.text-nowrap button { width: 100%; }
 }
 
+.aamazon .discord-timing { padding: 1rem; }
+.aamazon .timing-fields { display: flex; flex-wrap: wrap; gap: .75rem; }
+.aamazon .timing-fields > div { flex: 1 1 8rem; min-width: 0; }
+.aamazon .timing-fields .timing-mode { flex: 2 1 19rem; }
+.aamazon .timing-fields .timing-times { flex: 2 1 17rem; }
+.aamazon .timing-fields .timing-minutes { flex: 1 1 10rem; }
+@container market (max-width: 34rem) {
+    .aamazon .timing-fields .timing-minutes { flex-basis: 100%; }
+}
 .aamazon .notice-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));

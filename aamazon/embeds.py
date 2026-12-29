@@ -270,3 +270,117 @@ def linked_message(embed, path, label):
             {"type": 1, "components": [{"type": 2, "style": 5, "label": label, "url": url}]}
         ]
     return payload
+
+
+def summary_payload(deliveries, when):
+    """Show the latest enabled event for each order without including private delivery data."""
+    latest = {}
+    for delivery in deliveries:
+        key = (
+            ("stock", delivery.restock_id)
+            if delivery.restock_id
+            else ("order", delivery.event.order_id)
+        )
+        if key not in latest or (delivery.event_id or delivery.pk) > (
+            latest[key].event_id or latest[key].pk
+        ):
+            latest[key] = delivery
+
+    sections = {}
+    links = {}
+    destinations = {}
+    for row in latest.values():
+        if row.restock_id:
+            section, action, title = "Back in stock", "Available", row.restock.title
+            quantity, price = 1, None
+            links[section] = ("Marketplace", reverse("aamazon:market"))
+            direct = ("View listing", reverse("aamazon:checkout", args=[row.restock_id]))
+        else:
+            order = row.event.order
+            direct = ("View order", reverse("aamazon:order", args=[order.pk]))
+            buyer = row.user_id == order.buyer_id
+            action = Notice[row.kind].title
+            title, quantity = order.title, order.quantity
+            price = (
+                order.total
+                if row.kind
+                in {
+                    "PLACED",
+                    "ACCEPTED",
+                    "CLAIMED",
+                    "TEAM_ORDER",
+                    "RETURNED",
+                    "REOPENED",
+                    "CONTRACT",
+                    "CONFIRMATION",
+                    "COMPLETED",
+                    "CONFIRMED",
+                }
+                else None
+            )
+            if buyer:
+                section = "Purchases"
+                links[section] = ("My orders", reverse("aamazon:orders"))
+            elif row.kind in ("TEAM_ORDER", "RETURNED"):
+                section = "Team seeding"
+                action = "To claim"
+                title = f"{order.team.name} · {title}"
+                links.setdefault(
+                    section, ("Team queue", reverse("aamazon:team", args=[order.team_id]))
+                )
+                direct = (
+                    "Team queue",
+                    reverse("aamazon:team", args=[order.team_id]) + "?q=" + order.reference,
+                )
+            elif row.kind in ("REQUESTED", "QUOTE_DECLINED", "RETRACTED"):
+                section = "Import desk"
+                links[section] = ("Import desk", reverse("aamazon:desk"))
+                direct = links[section]
+                if row.kind == "REQUESTED":
+                    direct = ("Review request", reverse("aamazon:review_request", args=[order.pk]))
+            else:
+                section = "Sales"
+                links[section] = ("My sales", reverse("aamazon:orders") + "?role=seller")
+        destinations[section] = direct
+        entries = sections.setdefault(section, {})
+        line = entries.setdefault((action, title), {"units": 0, "price": 0, "count": 0})
+        line["units"] += quantity
+        line["price"] += price or 0
+        line["count"] += 1
+
+    fields = []
+    for section, entries in sections.items():
+        lines = []
+        count = sum(e["count"] for e in entries.values())
+        if count == 1:
+            links[section] = destinations[section]
+        for (action, title), entry in entries.items():
+            label = plain(title[:85])
+            units = f"{entry['units']:,} × " if section != "Back in stock" else ""
+            amount = f" · {isk(entry['price'])}" if entry["price"] else ""
+            line = f"**{action}** · {units}{label}{amount}"
+            if len(("\n".join([*lines, line])).encode("utf-16-le")) > 1820:
+                lines.append(f"… and {len(entries) - len(lines)} more. Open AAmazon for details.")
+                break
+            lines.append(line)
+        fields.append({"name": f"{section} · {count}", "value": "\n".join(lines), "inline": False})
+    n = len(deliveries)
+    embed = {
+        "author": {"name": "AAmazon  ·  Notifications"},
+        "title": "AAmazon · Discord summary",
+        "description": f"{n} update{'s' if n != 1 else ''} · Latest enabled update per order or listing",
+        "color": TEAL,
+        "fields": fields,
+        "timestamp": when.isoformat(),
+        "footer": {"text": plain(settings.SITE_NAME)[:100] or "Alliance Auth"},
+    }
+    payload = {"embeds": [embed], "allowed_mentions": {"parse": []}}
+    buttons = [
+        {"type": 2, "style": 5, "label": label, "url": url}
+        for label, path in links.values()
+        if (url := absolute_url(path))
+    ]
+    if buttons:
+        embed["url"] = buttons[0]["url"]
+        payload["components"] = [{"type": 1, "components": buttons}]
+    return payload

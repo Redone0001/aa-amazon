@@ -10,12 +10,13 @@ from django.db import transaction
 from django.db.models import Count, Exists, F, OuterRef, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.crypto import salted_hmac
 from django.views.decorators.http import require_http_methods, require_POST
 from esi.decorators import token_required
 from kombu.exceptions import OperationalError
 
-from . import contracts, discord, fulfillment, orders, preferences, sales, teams
+from . import contracts, discord, fulfillment, orders, preferences, sales, schedules, teams
 from .forms import ImportForm, ListingForm, PurchaseForm, TermsForm
 from .models import (
     Category,
@@ -86,6 +87,10 @@ def notifications(request):
     choices = settings.overrides if settings else {}
     revision = settings.revision if settings else 0
     guild_id = discord_server()
+    schedule = (settings and settings.discord_schedule) or schedules.DEFAULT
+    timing = schedules.ScheduleForm(
+        request.POST if guild_id and "discord-mode" in request.POST else None, schedule=schedule
+    )
     seller = orders.can_fulfill(user) or Order.objects.filter(seller=user).exists()
     importer = user.has_perm("aamazon.import_goods")
     groups = list(
@@ -113,19 +118,33 @@ def notifications(request):
         selected = set(request.POST.getlist("enabled"))
         if request.POST.get("action") != "save" or not selected.issubset(fields):
             raise PermissionDenied
-        try:
-            preferences.save(user, revision, fields, selected)
-        except ValidationError as exc:
-            messages.error(request, exc.message)
-        else:
-            messages.success(request, "Notification preferences saved.")
-        return redirect("aamazon:notifications")
+        if not timing.is_bound or timing.is_valid():
+            try:
+                preferences.save(
+                    user,
+                    revision,
+                    fields,
+                    selected,
+                    schedule=timing.schedule() if timing.is_bound else None,
+                )
+            except ValidationError as exc:
+                messages.error(request, exc.message)
+            else:
+                messages.success(request, "Notification preferences saved.")
+            return redirect("aamazon:notifications")
+        for group in groups:
+            for row in group["rows"]:
+                for column in row["columns"]:
+                    if not column["disabled"]:
+                        column["on"] = column["key"] in selected
     return page(
         request,
         "notifications",
         "Notifications",
         "notifications",
         groups=groups,
+        timing=timing,
+        next_summary=schedules.next_slot(schedule, timezone.now()) if guild_id else None,
         scope=scope,
         discord_enabled=bool(guild_id),
         discord_linked=bool(guild_id and discord.linked_uid(user, guild_id)),

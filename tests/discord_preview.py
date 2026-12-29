@@ -4,8 +4,8 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from aamazon.embeds import Notice, message_payload, restock_payload
-from aamazon.models import Listing, Order, OrderEvent, SeedingTeam, Status
+from aamazon.embeds import Notice, message_payload, restock_payload, summary_payload
+from aamazon.models import DiscordDelivery, Listing, Order, OrderEvent, SeedingTeam, Status
 
 WHEN = datetime(2026, 12, 29, 13, 30, tzinfo=UTC)
 
@@ -73,11 +73,46 @@ def restock_example(when=WHEN):
     return {"buyer": restock_payload(listing, when), "seller": None, "importing": False}
 
 
+def summary_example():
+    team = SeedingTeam(pk=7, name="Aurora Logistics")
+
+    def update(pk, kind, title, quantity, price, buyer):
+        order = Order(
+            pk=pk,
+            reference=f"AA-{pk:012X}",
+            buyer_id=1 if buyer else 2,
+            title=title,
+            quantity=quantity,
+            unit_price=price,
+            team=team,
+        )
+        return DiscordDelivery(
+            pk=pk, event=OrderEvent(pk=pk, order=order), user_id=1, kind=kind.name
+        )
+
+    purchases = [
+        update(41, Notice.PLACED, "Scimitar · Shield logistics", 2, 235000000, True),
+        update(42, Notice.CONTRACT, "Muninn · Fleet fit", 1, 295000000, True),
+    ]
+    sales = [
+        update(51, Notice.CLAIMED, "Basilisk · Fleet logistics", 2, 248000000, False),
+        update(52, Notice.CLAIMED, "Basilisk · Fleet logistics", 3, 248000000, False),
+        update(53, Notice.TEAM_ORDER, "DPS Svipul", 1, 95000000, False),
+        update(54, Notice.TEAM_ORDER, "DPS Svipul", 3, 95000000, False),
+    ]
+    return {
+        "buyer": summary_payload(purchases, WHEN),
+        "seller": summary_payload(sales, WHEN),
+        "importing": False,
+    }
+
+
 def test_export_previews(settings):
     settings.SITE_URL = "https://auth.example.test"
     settings.SITE_NAME = "Aurora Alliance"
     examples = {kind.name: example(kind) for kind in Notice}
     examples["RESTOCK"] = restock_example()
+    examples["SUMMARY"] = summary_example()
     for sides in examples.values():
         for payload in (sides["buyer"], sides["seller"]):
             if payload:

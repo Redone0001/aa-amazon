@@ -2,22 +2,22 @@
 
 An ordering module for Alliance Auth. Sellers offer fitted ships, modules, services and other goods. Buyers can also ask an importer to source a list of items. AAmazon tracks the agreement and delivery. ISK, items and contracts stay in EVE.
 
-[Darkly](docs/darkly-overview.png) · [Flatly](docs/flatly-overview.png) · [Desktop marketplace](docs/screenshots/market.png) · [Phone marketplace](docs/screenshots/market-mobile.png) · [Discord DMs](docs/discord-preview.png)
+[Darkly](docs/darkly-overview.png) · [Flatly](docs/flatly-overview.png) · [Desktop marketplace](docs/screenshots/market.png) · [Phone marketplace](docs/screenshots/market-mobile.png) · [Discord summary](docs/discord-summary.png) · [Immediate DMs](docs/discord-preview.png)
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Version 0.9.0 adds [per-character balances](#my-orders), [bulk claims](#team-seeding) and [combined contracts](#combined-contracts) for team orders.
+Version 0.10.0 groups Discord notifications into one private [summary](docs/discord-summary.png) every 30 minutes by default. Change the schedule in [Notifications](#notification-preferences). AA inbox notifications remain immediate.
 
-**Upgrading from 0.8.0** requires migration `0008_combined_contracts`. Back up the database, install the release, run `python manage.py migrate aamazon`, collect static files and reload AA’s web processes, workers and Beat. Existing orders retain their original references and contract IDs. Seeders can start combining compatible orders after the upgrade.
+**Upgrading from 0.9.0** requires migration `0009_discord_summaries`. Back up the database, install this release, run `python manage.py migrate aamazon`, collect static files and reload web processes, workers and Beat. Check that the existing Discord recovery task runs every minute. Existing notification switches stay in effect. The default applies to new updates. Messages already queued before the upgrade retain their original delivery type.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.9.0-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.10.0-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.9.0) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.10.0) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.9.0/aa_amazon-0.9.0-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.10.0/aa_amazon-0.10.0-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -103,6 +103,23 @@ Open **AAmazon → Notifications** to choose which updates go to your AA inbox a
 - **Alerts** controls delivery for watched listings and registered importers. Importers still register on the import desk. Choose **Notify me** on individual sold-out listings and manage them under **Watched listings**. A watch ends at the next restock even if both channels are muted.
 - Settings apply to your account on this site. Muting a Discord event skips pending retries. Re-enabling it won't replay old messages. An in-flight message may still arrive. Your choices leave the other participant's settings and order history intact.
 
+### Discord schedule
+
+Each user chooses one schedule per site for all their enabled Discord updates. Times use EVE time (UTC). The page shows the next scheduled delivery after saving. No activity means no DM.
+
+| Setting | Delivery |
+| --- | --- |
+| Every X minutes | A summary every 1–1,440 minutes. The default is every 30 minutes, on the hour and half hour. |
+| Fixed daily times | Enter one or more times such as `08:00, 13:30, 20:00`. |
+| Interval within a time window | A summary at opening and then every X minutes until closing. For example, 18:00 to 02:00 crosses midnight. Updates outside the window wait for the next opening. |
+| Immediately | A separate DM for each enabled event, including individual contract instructions where applicable. |
+
+Each summary shows the latest eligible update per order or watched listing. It groups matching items and shows quantities, prices where relevant and links to AA. For example, a seeder can see new team orders and assigned sales together. The worker rechecks personal preferences, current access, the original Discord link and open invitations. A claimed team invitation or an unavailable restock is skipped. Large summaries link to AA for the remaining items.
+
+Changing the schedule moves unsent updates to the next slot. Switching to immediate delivery sends the waiting updates together on the next queue check. New events then arrive individually. Delivery may lag the displayed time while Beat, workers or Discord handle retries.
+
+[Summary preview](docs/discord-summary.png) · [Window settings](docs/screenshots/darkly/schedule.png) · [Phone settings](docs/screenshots/schedule-mobile.png)
+
 [Darkly desktop](docs/screenshots/darkly/notifications.png) · [Darkly phone](docs/screenshots/darkly/notifications-mobile.png) · [Flatly desktop](docs/screenshots/notifications.png) · [Flatly phone](docs/screenshots/notifications-mobile.png)
 
 ### Import alerts
@@ -120,7 +137,7 @@ With **AAmazon → Import desk → Register as importer**, users with both `aama
 Discord is optional and off by default. Users can configure each channel in [Notifications](#notification-preferences). [Compare the buyer and seller messages](docs/discord.html) or [view a sample](docs/discord-preview.png). The preview uses fictional orders and opens local Flatly examples.
 
 1. Use the site's existing Discord Multiverse installation (`aadiscordmultiverse`) and bot. The optional `python -m pip install '.[discord]'` installs the integration dependencies from this checkout. Configure Multiverse in AA first if the site does not already use it. AAmazon reuses its `DISCORD_BOT_TOKEN`. Set AA's `SITE_URL` to the public HTTPS address so message titles and buttons open the correct site.
-2. Add the following recovery task to the site's `settings/local.py`. The web process or ESI worker queues the first attempt as soon as the order transaction commits. Beat picks up retries, interrupted workers and missed queue submissions.
+2. Add the following recovery task to the site's `settings/local.py`. Beat dispatches summaries, retries and missed jobs every minute. Immediate delivery also queues an attempt when the transaction commits.
 
    ```python
    from celery.schedules import crontab
@@ -134,7 +151,7 @@ Discord is optional and off by default. Users can configure each channel in [Not
 3. Run the normal migration and reload steps above, including the Celery workers and Beat. Upgrading from 0.1.0 adds migration `0002`. Earlier events stay in AA and do not generate retroactive DMs.
 4. In **Admin → AAmazon → Marketplace settings → Discord Multiverse server**, select the managed server whose accounts should receive DMs. The field only appears when Multiverse is installed. Select **Off** to stop sending.
 
-By default, both participants receive their own copy, including the person who took the action. Each embed gives the next step for that role. Totals include exact ISK, deadlines use Discord timestamps and order references are easy to copy. The links open AA pages where the usual sign-in, permissions and confirmation steps apply.
+By default, both participants receive their own summary. The table describes the individual events and destinations for immediate DMs. In this mode totals include exact ISK, deadlines use Discord timestamps and order references are easy to copy. The links open AA pages where the usual sign-in, permissions and confirmation steps apply.
 
 | Event | DM recipients and destination |
 | --- | --- |
@@ -151,7 +168,7 @@ By default, both participants receive their own copy, including the person who t
 
 ### Copying contract details
 
-When a seller receives an order, an accepted import quote or a reopened order, the DM shows **Assign to**, **You receive** and **Contract title** as three separate code blocks. Use [Discord’s Copy Code control](https://discord.com/blog/discord-patch-notes-april-3-2025) where available or select the value manually. Create the private item exchange in EVE. The order link remains available for checking the complete fit, item list or buyer’s note.
+With immediate DMs, when a seller receives an order, an accepted import quote or a reopened order, the DM shows **Assign to**, **You receive** and **Contract title** as three separate code blocks. Use [Discord’s Copy Code control](https://discord.com/blog/discord-patch-notes-april-3-2025) where available or select the value manually. Create the private item exchange in EVE. The order link remains available for checking the complete fit, item list or buyer’s note.
 
 The [seller’s order page](docs/screenshots/darkly/delivery.png) includes the same three values with individual copy buttons. Prices copy as exact decimal amounts without thousands separators, abbreviations or currency text. For example, two ships at 235 M ISK each copy as `470000000`. If clipboard access is blocked, the browser shows the value for manual copying.
 
@@ -240,7 +257,7 @@ python -m pytest -q tests/openapi.py
 For the optional Discord checks, use `python -m pip install -e '.[test,discord]'` with your Multiverse distribution available. The integration tests use real Multiverse models, a test-only token and simulated HTTP responses. The preview generator writes `docs/discord-samples.js` from the same message builder the workers use.
 
 ```sh
-python -m pytest -q --ds=tests.settings_discord tests/multiverse_integration.py
+python -m pytest -q --ds=tests.settings_discord tests/multiverse_integration.py tests/digest_integration.py
 python -m pytest -q tests/discord_preview.py
 ```
 
