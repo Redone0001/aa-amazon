@@ -467,3 +467,60 @@
 @container market (max-width: 35rem) {
     .aamazon .team-heading nav { display: grid !important; grid-template-columns: 1fr 1fr; }
 }
+
+/* Cart layout follows the width of AA's content column, including with the sidebar open. */
+.aamazon .market-results td:last-child .buy-actions .btn { white-space: nowrap; min-width: 2.4rem; }
+.aamazon .buy-actions a { display: grid; align-items: center; }
+.aamazon .cart-feedback { min-width: 7.5rem; }
+@container market (max-width: 56rem) {
+    .aamazon .market-results td:has(.buy-actions) { flex-wrap: wrap; }
+    .aamazon .market-results .buy-actions { flex-basis: 100% !important; }
+    .aamazon .cart-feedback { text-align: center; flex: 1 1 100%; }
+}
+@container market (56rem < width < 73rem) {
+    .aamazon .buy-actions button span { display: none; }
+}
+.aamazon .cart-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(18rem, 31%);
+    gap: 1.25rem;
+    align-items: start;
+}
+.aamazon .cart-lines { display: grid; gap: 1rem; min-width: 0; }
+.aamazon .cart-layout .market-panel {
+    color: var(--bs-body-color);
+    background: var(--bs-body-bg);
+    min-width: 0;
+}
+.aamazon .cart-line .delete-link { flex: 0 0 auto; min-width: 2.1rem; }
+.aamazon .cart-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 6.4rem minmax(8rem, 31%);
+    gap: .85rem;
+    align-items: start;
+}
+.aamazon .cart-fields > * { min-width: 0; }
+.aamazon .cart-subtotal { display: grid; gap: .8rem; text-align: right; }
+.aamazon .cart-layout .errorlist { margin: .4rem 0 0; padding: 0; list-style: none; font-size: .9rem; font-weight: 600; }
+.aamazon .cart-options details { min-width: 0; max-width: 100%; }
+.aamazon .cart-options details[open] { flex-basis: 100%; }
+.aamazon .cart-options summary { font-weight: 600; }
+.aamazon .cart-options textarea { margin-top: .5rem; }
+.aamazon .cart-summary { border-top: .2rem solid var(--bs-success); }
+@container market (width > 55rem) {
+    .aamazon .cart-summary { position: sticky; top: 1rem; }
+}
+.aamazon .cart-balances > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .1rem .75rem; margin-bottom: .6rem; }
+.aamazon .cart-balances dt { font-weight: 500; }
+.aamazon .cart-balances dd { font-weight: 600; margin: 0 0 0 auto; }
+.aamazon .cart-layout :is(input, select, textarea) { border-color: #717981; }
+.aamazon :is(.cart-layout, .buy-actions, .claim-bar) :focus-visible { outline: 3px solid var(--bs-body-color); outline-offset: 3px; }
+@container market (max-width: 55rem) {
+    .aamazon .cart-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@container market (max-width: 37rem) {
+    .aamazon .cart-fields { grid-template-columns: 5.5rem minmax(0, 1fr); }
+    .aamazon .cart-fields > :first-child { grid-column: 1 / -1; }
+    .aamazon .cart-subtotal { gap: .85rem; }
+}
+[data-theme="darkly"] .aamazon :is(.cart-layout, .buy-actions, .claim-bar) .btn-primary { --bs-btn-border-color: #82afd6; }

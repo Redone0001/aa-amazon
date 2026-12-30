@@ -37,7 +37,7 @@
         </tr></thead>
         <tbody>
         {% for item in items %}
-        <tr>
+        <tr id="listing-{{ item.pk|unlocalize }}">
             <td>{% include "aamazon/product.html" with show_stock=True %}</td>
             {% if manage %}
                 <td data-field="Status">{% if item.active %}<span class="order-state state-completed">Active</span>{% else %}<span class="order-state">Paused</span>{% endif %}</td>
@@ -65,7 +65,12 @@
                         {% include "aamazon/stock_alert.html" %}
                     </form>
                 {% else %}
-                    <a class="btn btn-sm btn-primary" href="{% url 'aamazon:checkout' item.pk %}">Order</a>
+                    <form method="post" class="d-flex gap-2 justify-content-end buy-actions" action="{% url 'aamazon:add_to_cart' item.pk %}{% querystring %}">
+                        {% csrf_token %}
+                        <button class="btn btn-sm btn-outline-primary" type="submit" title="Add to cart" aria-label="Add {{ item.title }} to cart"><i class="fa-solid fa-cart-plus" aria-hidden="true"></i><span class="ms-2">Add to cart</span></button>
+                        <a class="btn btn-sm btn-primary" href="{% url 'aamazon:checkout' item.pk %}">Order</a>
+                    </form>
+                    <div class="cart-feedback small mt-1" role="status" hidden><span>Added · </span><a class="text-reset" href="{% url 'aamazon:cart' %}">View cart</a></div>
                 {% endif %}
             </td>
         </tr>

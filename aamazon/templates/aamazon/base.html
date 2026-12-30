@@ -38,6 +38,7 @@
     </div>
     <nav class="market-nav mb-4" aria-label="AAmazon">
         <a {% if section == "market" %}aria-current="page"{% endif %} href="{% url 'aamazon:market' %}">Marketplace</a>
+        <a {% if section == "cart" %}aria-current="page"{% endif %} href="{% url 'aamazon:cart' %}"><i class="fa-solid fa-cart-shopping me-1" aria-hidden="true"></i>Cart <span class="badge rounded-pill text-bg-primary" data-cart-count {% if not cart_count %}hidden{% endif %}>{{ cart_count }}</span></a>
         <a {% if section == "orders" %}aria-current="page"{% endif %} href="{% url 'aamazon:orders' %}">My orders</a>
         {% if perms.aamazon.sell and not buyer_view %}
             <a {% if section == "summary" %}aria-current="page"{% endif %} href="{% url 'aamazon:summary' %}">Summary</a>

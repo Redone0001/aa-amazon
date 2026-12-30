@@ -76,6 +76,7 @@
             {% endif %}
             <div class="d-flex flex-wrap gap-2">
                 <button class="btn btn-primary" type="submit">{% if item %}Place order{% else %}Request import{% endif %}</button>
+                {% if item %}<button class="btn btn-outline-primary" type="submit" name="action" value="cart"><i class="fa-solid fa-cart-plus me-1" aria-hidden="true"></i>Add to cart</button>{% endif %}
                 <a class="btn btn-outline-secondary" href="{% url 'aamazon:market' %}">Cancel</a>
             </div>
             {% endif %}

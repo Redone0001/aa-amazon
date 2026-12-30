@@ -1,0 +1,79 @@
+{% extends "aamazon/base.html" %}
+{% load aamazon l10n %}
+{% block market_content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h2 class="h4 m-0 fw-bold">Shopping cart</h2>
+    {% if cart.lines %}<button class="btn btn-sm btn-outline-primary" type="submit" form="cart" name="action" value="shop"><i class="fa-solid fa-arrow-left me-2" aria-hidden="true"></i>Continue shopping</button>{% endif %}
+</div>
+{% if cart.lines %}
+<form method="post" class="cart-layout" id="cart" data-cart>
+    {% csrf_token %}
+    <input type="hidden" name="snapshot" value="{{ cart.snapshot }}">
+    <button hidden type="submit" name="action" value="save">Save</button>
+    <div class="cart-lines">
+        {% for line in cart.lines %}
+        {% with item=line.listing form=line.form %}
+        <section class="market-panel cart-line" data-price="{{ item.price|contract_isk }}" aria-label="{{ item.title }} · Order {{ forloop.counter }}">
+            <div class="d-flex align-items-start justify-content-between gap-3">
+                <div class="d-flex align-items-start gap-3">
+                    <span class="product-icon product-{{ item.category }}"><i class="fa-solid fa-{{ item.category|category_icon }}" aria-hidden="true"></i></span>
+                    <div>
+                        <h3 class="h6 fw-bold mb-1">{{ item.title }}</h3>
+                        <div class="small text-body-secondary">{% if item.team_id %}{{ item.team.name }}{% else %}{{ item.seller.profile.main_character.character_name|default:"Seller unavailable" }}{% endif %} · {{ item.location }}</div>
+                        <div class="small mt-1">{{ item.price|exact_isk }} each · {{ item.delivery_hours|duration }}{% if item.stock != None %} · {{ item.stock }} available{% endif %}</div>
+                    </div>
+                </div>
+                <button class="btn btn-sm btn-outline-danger delete-link" type="submit" name="remove" formnovalidate value="{{ line.pk|unlocalize }}" aria-label="Remove {{ item.title }} from cart" title="Remove from cart"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
+            </div>
+            {% if line.problem %}<div class="alert alert-warning mt-3 mb-0" role="alert">{{ line.problem }}</div>{% endif %}
+            <div class="cart-fields mt-3">
+                <div>
+                    <label class="form-label small fw-bold" for="{{ form.recipient.id_for_label }}">Receiving character</label>
+                    {{ form.recipient }}{{ form.recipient.errors }}
+                </div>
+                <div>
+                    <label class="form-label small fw-bold" for="{{ form.quantity.id_for_label }}">Quantity</label>
+                    {{ form.quantity }}{{ form.quantity.errors }}
+                </div>
+                <div class="cart-subtotal">
+                    <span class="small text-body-secondary">Subtotal</span>
+                    <output class="fw-bold" for="{{ form.quantity.id_for_label }}">{{ line.subtotal|exact_isk }}</output>
+                </div>
+            </div>
+            <div class="d-flex flex-wrap gap-3 mt-3 small cart-options">
+                {% if item.active and not item.deleted_at and item.description %}<details><summary>Listing details</summary><pre class="item-list mt-2">{{ item.description }}</pre></details>{% endif %}
+                <details {% if line.note or form.note.errors or form.note.value %}open{% endif %}><summary>Note for seller</summary>
+                    <label class="visually-hidden" for="{{ form.note.id_for_label }}">Note for seller</label>{{ form.note }}{{ form.note.errors }}
+                </details>
+            </div>
+        </section>
+        {% endwith %}
+        {% endfor %}
+    </div>
+    <aside class="market-panel cart-summary" aria-label="Order summary">
+        <h3 class="h5 fw-bold">Order summary</h3>
+        <div aria-live="polite">
+            <div class="small text-body-secondary mb-3" data-count>{{ cart.lines|length }} order{{ cart.lines|length|pluralize }} · {{ cart.units }} unit{{ cart.units|pluralize }}</div>
+            <dl class="cart-balances" data-balances>
+                {% for name, price in cart.by_character.items %}<div><dt>{{ name }}</dt><dd>{{ price|exact_isk }}</dd></div>{% endfor %}
+            </dl>
+            <div class="border-top pt-3">
+                <span class="fw-bold">Total to pay</span>
+                <strong class="d-block fs-4" data-cart-total>{{ cart.total|exact_isk }}</strong>
+            </div>
+        </div>
+        <p class="small text-body-secondary my-3">Stock is reserved when you place the orders. If any order fails, your whole cart stays here.</p>
+        <button class="btn btn-primary w-100" type="submit" name="action" value="place">Place all orders</button>
+        <button class="btn btn-outline-primary w-100 mt-2" type="submit" name="action" value="save">Save cart</button>
+        <p class="small mt-3 mb-0">For a second character, add the same listing again.</p>
+    </aside>
+</form>
+{% else %}
+<section class="empty-state">
+    <i class="fa-solid fa-cart-shopping fs-2 mb-3" aria-hidden="true"></i>
+    <h3 class="h5">Your cart is empty</h3>
+    <p class="text-body-secondary">Add listings to choose quantities and receiving characters together.</p>
+    <a class="btn btn-primary" href="{% url 'aamazon:market' %}">Browse marketplace</a>
+</section>
+{% endif %}
+{% endblock %}

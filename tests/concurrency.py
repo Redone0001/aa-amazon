@@ -160,3 +160,53 @@ def test_delete_and_checkout_are_serialized():
     else:
         assert redirect == path("listings")
         assert not Listing.with_deleted.exists() and not Order.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("retry", [True, False])
+def test_overlapping_cart_checkouts(retry):
+    from aamazon import cart
+    from aamazon.models import CartLine
+
+    from .test_cart import post_data
+
+    seller = pilot("Ship Store", 99401, "basic_access", "sell")
+    buyer = pilot("Cart Buyer", 99402, "basic_access")
+    other = buyer if retry else pilot("Other Buyer", 99403, "basic_access")
+    ships = [
+        Listing.objects.create(
+            seller=seller,
+            title=title,
+            category="ship",
+            location="X-7",
+            price=100,
+            delivery_hours=120,
+            stock=2,
+        )
+        for title in ("Scimitar", "Basilisk")
+    ]
+    for item in ships:
+        cart.add(buyer, item, quantity=2)
+    if not retry:
+        for item in reversed(ships):
+            cart.add(other, item, quantity=2)
+    ready = Barrier(2, timeout=10)
+
+    def place(user):
+        try:
+            data = post_data(cart.review(user))
+            ready.wait()
+            cart.submit(user, data)
+            return user.pk
+        except ValidationError:
+            return None
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(place, [buyer, other], timeout=30))
+    assert results.count(None) == 1
+    assert Order.objects.count() == 2
+    assert set(Order.objects.values_list("buyer_id", flat=True)) == set(results) - {None}
+    assert not Listing.objects.filter(stock__gt=0).exists()
+    assert CartLine.objects.count() == (0 if retry else 2)

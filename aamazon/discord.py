@@ -14,6 +14,7 @@ from . import __version__, preferences, schedules, teams
 from .embeds import Notice, message_payload, restock_payload
 from .models import (
     DiscordDelivery,
+    DiscordRecipient,
     ImporterRegistration,
     MarketSettings,
     NotificationPreference,
@@ -155,6 +156,17 @@ def claim(pk):
     return delivery
 
 
+def fallback_allowed(user, guild_id, uid):
+    """Keep exceptions local to AAmazon. Never override a Multiverse registration."""
+    from aadiscordmultiverse.models import MultiDiscordUser
+
+    return (
+        uid > 0
+        and not MultiDiscordUser.objects.filter(guild_id=guild_id, user=user).exists()
+        and not MultiDiscordUser.objects.filter(uid=uid).exclude(user=user).exists()
+    )
+
+
 def linked_account(user, guild_id):
     """Resolve the same unambiguous activated account for delivery and settings status."""
     if not apps.is_installed("aadiscordmultiverse"):
@@ -172,6 +184,11 @@ def linked_account(user, guild_id):
             user=user, guild_id=guild_id, activated__isnull=False
         ).values_list("uid", "activated")[:2]
     )
+    if not links:
+        fallback = DiscordRecipient.objects.filter(user=user, guild_id=guild_id).first()
+        if fallback and fallback_allowed(user, guild_id, fallback.uid):
+            return fallback.uid, fallback.activated
+        return None
     if len(links) != 1:
         return None
     uid, activated = links[0]

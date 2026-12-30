@@ -1,5 +1,7 @@
 const screens = [
     ["market", "Marketplace", "Find listings by item, seller or location. Compare unit prices and delivery times."],
+    ["cart", "Shopping cart", "Check quantities, notes and the amount each character needs, then place all orders at once."],
+    ["cart-empty", "Empty cart", "Return to the marketplace to add a listing."],
     ["listing", "New listing", "Enter a price in ISK, millions or billions. Check the exact amount before publishing."],
     ["listings", "My listings", "Edit, pause or delete an offer. Existing orders keep their agreed terms."],
     ["delete-listing", "Delete listing", "Check the offer and open order count. Deleting cancels stock alerts and preserves sales history."],
@@ -14,7 +16,7 @@ const screens = [
     ["team-listings", "Shared listings", "Each authorised seeder can manage the same offers and remaining units."],
     ["buyer-view", "Buyer view", "Order from your team as a buyer. Another eligible seeder claims and delivers the order."],
     ["team-order", "Order from a team", "The buyer’s stock is reserved while the team chooses who will deliver."],
-    ["team-queue", "Team queue", "Claim individual orders, every order for one listing or all matching orders across every page."],
+    ["team-queue", "Team queue", "Review counts, units and exact ISK before claiming selected orders or all matching orders across pages."],
     ["combine", "My contracts", "Check grouped items, quantities and notes. Prepare a single contract or send orders separately."],
     ["prepared", "Combined contract", "Copy one title, exact amount and recipient into a private item exchange in EVE."],
     ["sources", "Contract sync", "Authorize character or corporation contracts and check the status of each source."],

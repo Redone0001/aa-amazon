@@ -96,6 +96,9 @@ def test_claim_by_listing_across_pages_uses_only_reviewed_orders(
     assert len(page.context["items"]) == 20
     claims = page.context["claims"]
     assert claims["count"] == 22 and len(claims["offers"]) == 2
+    assert claims["units"] == 22 and claims["total"] == Decimal("2090000000.44")
+    scoped = next(offer for offer in claims["offers"] if offer["pk"] == item.pk)
+    assert scoped["units"] == 21 and scoped["total"] == Decimal("1995000000.42")
     buy(buyer, item)
     response = client.post(
         path("bulk_claim", team.pk),

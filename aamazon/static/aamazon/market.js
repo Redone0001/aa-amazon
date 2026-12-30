@@ -3,11 +3,110 @@
     if (!market) return;
     const format = (amount, digits) => amount.toLocaleString("en-US", {maximumFractionDigits: digits});
     const exact = amount => format(amount, 2) + " ISK";
+    // Entire carts and queues can exceed JavaScript's safe integer range in cents.
+    const centsOf = text => {
+        const [whole, fraction = ""] = text.split(".");
+        return BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"));
+    };
+    const money = cents => {
+        const fraction = cents % 100n;
+        return (cents / 100n).toLocaleString("en-US")
+            + (fraction ? "." + String(fraction).padStart(2, "0") : "") + " ISK";
+    };
+    const countLabel = (n, noun) => format(n, 0) + " " + noun + (n === 1 ? "" : "s");
+    const confirmClaims = event => {
+        const claims = event.target;
+        const all = event.submitter?.value === "all";
+        const selected = all ? [claims.elements.scope.selectedOptions[0]]
+            : [...market.querySelectorAll('input[form="claim-orders"][name="chosen"]:checked')];
+        if (!selected.length) {
+            window.alert("Select at least one order to claim.");
+            return false;
+        }
+        let orders = 0, units = 0, total = 0n;
+        for (const {dataset} of selected) {
+            orders += Number(dataset.orders || 1);
+            units += Number(dataset.units);
+            total += centsOf(dataset.isk);
+        }
+        const scope = all ? "All matching pages" : "Selected orders";
+        const question = `Claim ${countLabel(orders, "order")} · ${countLabel(units, "unit")}?\n${money(total)}\n\n${scope}`;
+        return window.confirm(question);
+    };
     const short = amount => {
         if (amount >= 1e9) return format(amount / 1e9, 3) + " B ISK";
         if (amount >= 1e6) return format(amount / 1e6, 3) + " M ISK";
         return exact(amount);
     };
+    const addToCart = async form => {
+        const button = form.querySelector("button");
+        const feedback = form.nextElementSibling;
+        const count = market.querySelector("[data-cart-count]");
+        if (button.disabled) return;
+        button.disabled = true;
+        try {
+            const response = await fetch(form.action, {
+                method: "POST", body: new FormData(form), headers: {Accept: "application/json"},
+                mode: "same-origin", redirect: "error"
+            });
+            const data = await response.json();
+            if (response.ok && data.count) {
+                count.hidden = false;
+                count.textContent = Math.max(Number(count.textContent), data.count);
+                button.querySelector("i").classList.replace("fa-cart-plus", "fa-check");
+                feedback.querySelector("span").textContent = "Added · ";
+            } else {
+                feedback.querySelector("span").textContent = (data.error || "Listing unavailable.") + " ";
+            }
+        } catch {
+            feedback.querySelector("span").textContent = "Check your cart before retrying. ";
+        } finally {
+            feedback.hidden = false;
+            button.disabled = false;
+        }
+    };
+    const cart = market.querySelector("[data-cart]");
+    if (cart) {
+        const lines = [...cart.querySelectorAll(".cart-line")];
+        const update = () => {
+            const balances = new Map();
+            let total = 0n, units = 0, valid = true;
+            for (const line of lines) {
+                const quantity = line.querySelector('input[type="number"]');
+                const recipient = line.querySelector("select");
+                const output = line.querySelector("output");
+                if (!quantity.validity.valid || !recipient.value) {
+                    output.textContent = "—";
+                    valid = false;
+                    continue;
+                }
+                const subtotal = centsOf(line.dataset.price) * BigInt(quantity.valueAsNumber);
+                const name = recipient.selectedOptions[0].textContent;
+                balances.set(name, (balances.get(name) || 0n) + subtotal);
+                output.textContent = money(subtotal);
+                total += subtotal;
+                units += quantity.valueAsNumber;
+            }
+            const list = cart.querySelector("[data-balances]");
+            list.replaceChildren();
+            for (const [name, balance] of balances) {
+                const row = document.createElement("div");
+                const key = document.createElement("dt");
+                const value = document.createElement("dd");
+                key.textContent = name;
+                value.textContent = money(balance);
+                row.append(key, value);
+                list.append(row);
+            }
+            cart.querySelector("[data-cart-total]").textContent = valid ? money(total) : "—";
+            cart.querySelector("[data-count]").textContent = valid
+                ? countLabel(lines.length, "order") + " · " + countLabel(units, "unit")
+                : "Check the quantities and receiving characters.";
+        };
+        cart.addEventListener("input", update);
+        cart.addEventListener("change", update);
+        update();
+    }
     const preferences = market.querySelector("[data-notification-form]");
     if (preferences) {
         const switches = [...preferences.querySelectorAll("[data-channel]")];
@@ -116,10 +215,22 @@
         quantity.addEventListener("input", update);
         update();
     }
+    // AA marks each form as submitting at the target. Cancel before its listener runs.
     market.addEventListener("submit", event => {
+        if (event.target.matches(".buy-actions") && window.fetch) {
+            event.preventDefault();
+            event.stopPropagation();
+            addToCart(event.target);
+            return;
+        }
         const question = event.submitter?.dataset.confirm;
-        if (question && !window.confirm(question)) event.preventDefault();
-    });
+        const proceed = event.target.id === "claim-orders"
+            ? confirmClaims(event) : !question || window.confirm(question);
+        if (!proceed) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }, true);
     const status = market.querySelector("[data-copy-status]");
     market.addEventListener("click", async event => {
         const button = event.target.closest("button[data-copy]");

@@ -30,12 +30,12 @@
         <input type="hidden" name="snapshot" value="{{ claims.snapshot }}">
         <label for="claim-scope" class="fw-bold">Claim by listing</label>
         <select id="claim-scope" class="form-select form-select-sm" name="scope">
-            <option value="all">All matching orders ({{ claims.count }})</option>
+            <option value="all" data-orders="{{ claims.count|unlocalize }}" data-units="{{ claims.units|unlocalize }}" data-isk="{{ claims.total|contract_isk }}">All matching orders ({{ claims.count }})</option>
             {% for offer in claims.offers %}
-                <option value="{{ offer.pk|unlocalize }}">{{ offer.title }} · #{{ offer.pk }} · {{ offer.orders }} order{{ offer.orders|pluralize }} · {{ offer.units }} unit{{ offer.units|pluralize }}</option>
+                <option value="{{ offer.pk|unlocalize }}" data-orders="{{ offer.orders|unlocalize }}" data-units="{{ offer.units|unlocalize }}" data-isk="{{ offer.total|contract_isk }}">{{ offer.title }} · #{{ offer.pk }} · {{ offer.orders }} order{{ offer.orders|pluralize }} · {{ offer.units }} unit{{ offer.units|pluralize }}</option>
             {% endfor %}
         </select>
-        <button class="btn btn-sm btn-primary" type="submit" name="action" value="all" data-confirm="Claim all unassigned orders for this selection across every page?">Claim all</button>
+        <button class="btn btn-sm btn-primary" type="submit" name="action" value="all">Claim all</button>
         <button class="btn btn-sm btn-outline-primary" type="submit" name="action" value="selected">Claim selected</button>
         <div class="small text-body-secondary">Claim all covers every matching page. Use the checkboxes for individual orders on this page.</div>
     </form>
@@ -52,7 +52,7 @@
                 <tr>
                     <td><div class="d-flex align-items-center gap-2">
                         {% if order.needs_seeder and order.buyer_id != user.pk %}
-                            <input type="checkbox" class="form-check-input m-0 flex-shrink-0" name="chosen" form="claim-orders" value="{{ order.pk|unlocalize }}" aria-label="Select {{ order.reference }}">
+                            <input type="checkbox" class="form-check-input m-0 flex-shrink-0" name="chosen" form="claim-orders" value="{{ order.pk|unlocalize }}" data-units="{{ order.quantity|unlocalize }}" data-isk="{{ order.total|contract_isk }}" aria-label="Select {{ order.reference }}">
                         {% endif %}
                         <div>
                         {% include "aamazon/product.html" with item=order %}

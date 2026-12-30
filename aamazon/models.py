@@ -64,6 +64,32 @@ class NotificationPreference(models.Model):
         default_permissions = ()
 
 
+class DiscordRecipient(models.Model):
+    """Superuser-approved DM fallback for a specific Multiverse server."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    guild_id = models.PositiveBigIntegerField(
+        "Discord server ID", validators=[MinValueValidator(1)]
+    )
+    uid = models.PositiveBigIntegerField(
+        "Discord user ID",
+        validators=[MinValueValidator(1)],
+        help_text="Verify ownership first. Applies only to future AAmazon notifications.",
+    )
+    activated = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        default_permissions = ()
+        verbose_name = "Discord DM fallback"
+        constraints = [
+            models.UniqueConstraint(fields=["guild_id", "user"], name="aamazon_guild_recipient"),
+            models.UniqueConstraint(fields=["guild_id", "uid"], name="aamazon_guild_uid"),
+        ]
+
+    def __str__(self):
+        return f"{self.user} · {self.uid}"
+
+
 class ImporterRegistration(models.Model):
     """One opt-in per AA account, independent of the current main character."""
 
@@ -165,6 +191,22 @@ class Listing(models.Model):
     @property
     def sold_out(self):
         return self.stock == 0
+
+
+class CartLine(models.Model):
+    """One future order. Stock is only reserved when the entire cart checks out."""
+
+    buyer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    listing = models.ForeignKey(Listing, on_delete=models.CASCADE)
+    quantity = models.PositiveIntegerField(
+        default=1, validators=[MinValueValidator(1), MaxValueValidator(MAX_QUANTITY)]
+    )
+    recipient_id = models.PositiveBigIntegerField()
+    note = models.TextField(blank=True, max_length=1000)
+
+    class Meta:
+        default_permissions = ()
+        ordering = ["pk"]
 
 
 class StockWatch(models.Model):

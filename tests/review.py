@@ -207,6 +207,7 @@ def test_market_theme(live_server, settings, theme, width, height):
     group.user_set.add(seller, teammate)
     nova = session(teammate)
     iris, rhea = session(main), session(seller)
+    courier = session(pilot("Long Distance Courier Pilot", 90000108, "basic_access"))
     logo = [finders.find(f"allianceauth/icons/favicon-{px}x{px}.png") for px in (96, 32)]
     screenshots.mkdir(exist_ok=True, parents=True)
     if apps.is_installed("aadiscordmultiverse"):
@@ -224,6 +225,16 @@ def test_market_theme(live_server, settings, theme, width, height):
         browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
         mobile = width < 600
         errors = []
+        dialogs = []
+        dismiss_next = []
+
+        def dialog_handler(dialog):
+            dialogs.append(dialog.message)
+            if dismiss_next:
+                dismiss_next.pop()
+                dialog.dismiss()
+            else:
+                dialog.accept()
 
         def login(key):
             # Keep each participant in a separate session, including any in-flight AA requests.
@@ -240,7 +251,7 @@ def test_market_theme(live_server, settings, theme, width, height):
             tab = context.new_page()
             tab.set_default_timeout(7000)
             tab.on("pageerror", lambda exc: errors.append(str(exc)))
-            tab.on("dialog", lambda dialog: dialog.accept())
+            tab.on("dialog", dialog_handler)
             return tab
 
         buyer_page = page = login(iris)
@@ -275,8 +286,9 @@ def test_market_theme(live_server, settings, theme, width, height):
                             .map(c => c <= .04045 ? c/12.92 : ((c+.055)/1.055)**2.4);
                         return r*.2126 + g*.7152 + b*.0722;
                     }
-                    const targets = '.market-results th, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary, .notice-panel a, .delete-link, .delete-panel .btn-danger, .order-switch a';
+                    const targets = '.market-results th, .market-results td, .market-results td .text-body-secondary, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary, .notice-panel a, .delete-link, .delete-panel .btn-danger, .order-switch a, .cart-layout :is(h3, dt, dd, output, label, .small, input, select, summary, .btn, strong), .cart-summary [data-count], .buy-actions .btn, .market-nav .badge, .claim-bar :is(label, select, button, .small)';
                     return [...document.querySelectorAll(targets)].filter(el => {
+                        if (!el.getClientRects().length) return false;
                         let parent = el;
                         while (parent && getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)') {
                             parent = parent.parentElement;
@@ -551,7 +563,15 @@ def test_market_theme(live_server, settings, theme, width, height):
         page.get_by_role("button", name="Return to team").click()
         page.locator("#claim-scope").select_option(index=1)
         assert page.get_by_role("checkbox", name="Select AA-").count() == 2
+        chosen = page.get_by_role("checkbox", name="Select AA-").first
+        chosen.check()
+        dismiss_next.append(True)
+        page.get_by_role("button", name="Claim selected").click()
+        assert "1 order · " in dialogs[-1]
+        assert f"{int(chosen.get_attribute('data-units')) * 248000000:,} ISK" in dialogs[-1]
+        assert chosen.is_checked()
         page.get_by_role("button", name="Claim all", exact=True).click()
+        assert "2 orders · 5 units" in dialogs[-1] and "1,240,000,000 ISK" in dialogs[-1]
         page.get_by_role("button", name="Prepare combined contract").wait_for()
         visit("deliveries", team.pk)
         capture("combine")
@@ -596,5 +616,65 @@ def test_market_theme(live_server, settings, theme, width, height):
         visit("team", team.pk)
         page.get_by_role("button", name="Claim AA-").click()
         page.get_by_text("Send an item exchange").wait_for()
+
+        page = buyer_page
+        visit("cart")
+        page.get_by_text("Your cart is empty").wait_for()
+        capture("cart-empty")
+        page.get_by_role("link", name="Browse marketplace").click()
+        for count, ship in enumerate(("Scimitar", "Muninn", "Basilisk"), 1):
+            page.get_by_role("button", name=f"Add {ship}").first.click()
+            expect(page.locator("[data-cart-count]")).to_have_text(str(count))
+            expect(page.get_by_role("link", name="View cart")).to_have_count(count)
+        page.locator(".market-nav").get_by_role("link", name="Cart 3").click()
+        lines = page.locator(".cart-line")
+        expect(lines).to_have_count(3)
+        lines.nth(0).get_by_label("Quantity").fill("2")
+        lines.nth(1).get_by_label("Receiving character").select_option(label="Vela Nox")
+        lines.nth(2).get_by_label("Quantity").fill("2")
+        expect(page.locator("[data-cart-total]")).to_have_text("1,261,000,000 ISK")
+        assert "966,000,000 ISK" in page.locator("[data-balances]").inner_text()
+        page.get_by_role("button", name="Save cart").click()
+        page.get_by_text("Cart saved.", exact=False).first.wait_for()
+        visit("cart")
+        capture("cart")
+        lines.first.get_by_text("Listing details").click()
+        expect(lines.first.locator("pre")).to_be_visible()
+        lines.first.get_by_text("Listing details").click()
+        page.get_by_role("button", name="Place all orders").click()
+        page.get_by_text("3 orders placed", exact=False).first.wait_for()
+        visit("cart")
+        expect(page.get_by_text("Your cart is empty")).to_be_visible()
+        # A buyer without seller permissions, a long title, and a lengthy location.
+        page = seeder
+        visit("team_new", team.pk)
+        page.locator("#id_title").fill("Fleet reserve " + "X" * 100)
+        page.locator("#id_location").fill("Trade centre " + "Y" * 140)
+        page.locator("#id_amount").fill("199000000.37")
+        page.locator("#id_scale").select_option("ISK")
+        page.locator("#id_duration").fill("120")
+        page.get_by_role("button", name="Publish listing").click()
+        page.get_by_text("Fleet reserve", exact=False).first.wait_for()
+        page = login(courier)
+        visit("market")
+        assert not page.get_by_role("button", name="Buyer view").count()
+        page.get_by_role("button", name="Add Fleet reserve").click()
+        expect(page.get_by_role("link", name="View cart")).to_be_visible()
+        assert not page.evaluate(
+            "document.querySelector('.aamazon').scrollWidth > document.querySelector('.aamazon').clientWidth + 1"
+        )
+        page.get_by_role("link", name="View cart").click()
+        page.get_by_label("Quantity").fill("3")
+        expect(page.locator("[data-cart-total]")).to_have_text("597,000,001.11 ISK")
+        page.keyboard.press("Shift+Tab")
+        assert page.get_by_label("Receiving character").evaluate(
+            "el => el.matches(':focus-visible') && parseFloat(getComputedStyle(el).outlineWidth)>=3"
+        )
+        capture("cart-long")
+        page.get_by_role("button", name="Continue shopping").click()
+        page.locator(".market-nav").get_by_role("link", name="Cart 1").click()
+        expect(page.get_by_label("Quantity")).to_have_value("3")
+        page.get_by_role("button", name="Remove Fleet reserve").click()
+        expect(page.get_by_text("Your cart is empty")).to_be_visible()
         assert not errors, errors
         browser.close()

@@ -784,3 +784,56 @@ def test_restock_rechecks_eligibility(guild, buyer, listing, offline, reason):
     dm.refresh_from_db()
     assert dm.state == State.SKIPPED and dm.payload == {}
     offline[0].assert_not_called()
+
+
+def test_superuser_can_add_an_unregistered_dm_recipient(
+    admin_client, client, guild, seeder, seller, buyer, shared, offline
+):
+    from aamazon.models import DiscordRecipient
+
+    uid = 500000000000000005
+    link(guild, seeder, uid)
+    MultiDiscordUser.objects.filter(user=seeder).delete()
+    add = reverse("admin:aamazon_discordrecipient_add")
+    url = reverse("admin:aamazon_discordrecipient_changelist")
+    assert admin_client.get(add).status_code == 200
+    assert admin_client.post(add, {"user": seeder.pk, "uid": SELLER}).status_code == 200
+    assert admin_client.post(add, {"user": seller.pk, "uid": uid}).status_code == 200
+    assert not DiscordRecipient.objects.exists()
+    before = timezone.now()
+    assert admin_client.post(add, {"user": seeder.pk, "uid": str(uid)}).status_code == 302
+    route = DiscordRecipient.objects.get()
+    assert route.guild_id == GUILD and route.uid == uid
+    assert discord.linked_uid(seeder, GUILD, occurred_at=before) is None
+    assert discord.linked_uid(seeder, GUILD) == uid
+    assert discord.linked_uid(seeder, GUILD + 1) is None
+    assert str(uid).encode() in admin_client.get(url).content
+    seeder.is_staff = True
+    seeder.save()
+    client.force_login(seeder)
+    assert client.get(url).status_code == 403
+    assert client.post(add, {"user": seller.pk, "uid": uid}).status_code == 403
+    assert b"Discord linked" in client.get(path("notifications")).content
+    order = orders.place_order(buyer, checkout(buyer), shared)
+    tasks.deliver_discord(delivery(order, seeder, Notice.TEAM_ORDER).pk)
+    assert offline[0].call_args_list[0].kwargs["json"]["recipient_id"] == str(uid)
+    assert not MultiDiscordUser.objects.filter(user=seeder).exists()
+    route.delete()
+    assert discord.linked_uid(seeder, GUILD) is None
+
+
+def test_fallback_does_not_override_real_or_pending_registration(guild, buyer, seller):
+    from aamazon.models import DiscordRecipient
+
+    uid = 500000000000000005
+    DiscordRecipient.objects.create(user=buyer, guild_id=GUILD, uid=uid)
+    assert discord.linked_uid(buyer, GUILD) == BUYER
+    MultiDiscordUser.objects.filter(user=buyer).update(activated=None)
+    assert discord.linked_uid(buyer, GUILD) is None
+    MultiDiscordUser.objects.filter(user=buyer).delete()
+    MultiDiscordUser.objects.filter(user=seller).update(uid=uid)
+    assert discord.linked_uid(buyer, GUILD) is None
+    MultiDiscordUser.objects.filter(user=seller).update(uid=SELLER)
+    assert discord.linked_uid(buyer, GUILD) == uid
+    buyer.is_active = False
+    assert discord.linked_uid(buyer, GUILD) is None

@@ -306,3 +306,29 @@ def test_empty_summary_and_failed_access_stay_private(clock, buyer, listing, off
     tasks.deliver_discord(pending(buyer).get().pk)
     assert not pending(buyer).exists()
     post.assert_not_called()
+
+
+def test_fallback_cart_summary_and_revocation(guild, buyer, seller, clock, offline, listing):
+    from aamazon import cart
+    from aamazon.models import DiscordRecipient
+
+    from .test_cart import post_data
+
+    MultiDiscordUser.objects.filter(user=seller).delete()
+    recipient = DiscordRecipient.objects.create(user=seller, guild_id=integration.GUILD, uid=SELLER)
+    cart.add(buyer, listing)
+    cart.add(buyer, listing, quantity=2)
+    cart.submit(buyer, post_data(cart.review(buyer)))
+    assert pending(seller).count() == 2
+    clock.return_value += timedelta(minutes=30)
+    tasks.deliver_discord(pending(seller).first().pk)
+    post, _ = offline
+    assert post.call_count == 2 and post.call_args_list[0].kwargs["json"]["recipient_id"] == str(
+        SELLER
+    )
+    assert "Sales · 2" in str(post.call_args.kwargs["json"])
+    orders.place_order(buyer, checkout(buyer), listing)
+    recipient.delete()
+    clock.return_value += timedelta(minutes=30)
+    tasks.deliver_discord(pending(seller).first().pk)
+    assert post.call_count == 2

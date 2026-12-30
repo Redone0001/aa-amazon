@@ -4,7 +4,53 @@ from django.contrib import admin
 from solo.admin import SingletonModelAdmin
 
 from .embeds import Notice
-from .models import DiscordDelivery, MarketSettings, SeedingTeam
+from .models import DiscordDelivery, DiscordRecipient, MarketSettings, SeedingTeam
+
+
+class RecipientForm(forms.ModelForm):
+    class Meta:
+        model = DiscordRecipient
+        fields = ("user", "uid")
+        widgets = {"uid": forms.TextInput(attrs={"inputmode": "numeric"})}
+
+    def clean(self):
+        from .discord import fallback_allowed
+
+        data = super().clean()
+        guild_id = MarketSettings.get_solo().discord_guild_id
+        if not guild_id or not apps.is_installed("aadiscordmultiverse"):
+            raise forms.ValidationError("Configure a Discord Multiverse server first.")
+        if self.instance.pk and self.instance.guild_id != guild_id:
+            raise forms.ValidationError("This entry belongs to a different Discord server.")
+        self.instance.guild_id = guild_id
+        user, uid = data.get("user"), data.get("uid")
+        if user and uid:
+            others = DiscordRecipient.objects.filter(guild_id=guild_id).exclude(pk=self.instance.pk)
+            if others.filter(user=user).exists() or others.filter(uid=uid).exists():
+                raise forms.ValidationError("This account or ID already has a fallback.")
+            if not fallback_allowed(user, guild_id, uid):
+                raise forms.ValidationError(
+                    "This account or Discord ID already has a registration."
+                )
+        return data
+
+
+@admin.register(DiscordRecipient)
+class DiscordRecipientAdmin(admin.ModelAdmin):
+    form = RecipientForm
+    list_display = ("user", "uid", "guild_id", "activated")
+    list_select_related = ("user",)
+    search_fields = ("user__username", "user__profile__main_character__character_name", "=uid")
+    raw_id_fields = ("user",)
+    readonly_fields = ("guild_id", "activated")
+
+    def has_module_permission(self, request):
+        return request.user.is_superuser and apps.is_installed("aadiscordmultiverse")
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    has_change_permission = has_add_permission = has_delete_permission = has_view_permission
 
 
 @admin.register(SeedingTeam)

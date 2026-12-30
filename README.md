@@ -6,18 +6,18 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Version 0.11.0 adds [Buyer view](docs/screenshots/darkly/buyer-view.png) for seeders. Order from your own team and have another member handle delivery.
+Version 0.12.0 adds a [shopping cart](#shopping-cart), exact ISK and quantity totals before bulk claims, and [Discord DM fallbacks](#discord-dm-fallbacks) for unregistered server owners.
 
-**Upgrading from 0.10.0** requires a package update and reloading AA web processes and workers. The database schema, static assets and permission grants are unchanged. If upgrading from 0.9.0, also run `python manage.py migrate aamazon` for `0009_discord_summaries`, collect static files and verify that the Discord recovery task runs every minute.
+**Upgrading from 0.11.0** requires migration `0010_cart_and_discord_recipients`. Back up your database, install the package, run `python manage.py migrate aamazon`, collect static files and reload AA's web processes and workers. Existing orders and Discord registrations keep their settings.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.11.0-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.12.0-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.11.0) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.12.0) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.11.0/aa_amazon-0.11.0-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.12.0/aa_amazon-0.12.0-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -56,6 +56,15 @@ AA adds the **AAmazon** menu item and mounts the app at `/aamazon/`. Give users 
 
 Both seller roles can connect contract sources. Only grant the importer role to people who may see open requests, including their item lists, appraisal links, delivery locations and notes.
 
+## Shopping cart
+
+1. On **Marketplace**, select the cart icon beside **Order** to add one item and continue browsing. You can also open **Order**, select a character and quantity, add a note and choose **Add to cart**. The original **Place order** button still buys a single listing immediately.
+2. Open **Cart**. Each row becomes a separate order. Choose an owned receiving character and quantity for each row. Add the same listing twice to split a purchase between two characters. Review the exact total and the balance for each character. **Save cart** or **Continue shopping** saves edits on this AA account.
+3. Select **Place all orders**. AAmazon rechecks listing terms, character ownership, seller availability and stock, including multiple rows for one listing. If a check fails, no purchases or reservations go through. Review the refreshed cart and try again. Prices and stock can change until checkout.
+4. **My orders** shows the resulting orders and their deadlines. The normal notifications, withdrawal rules and team claim process apply to each order.
+
+[Desktop cart](docs/screenshots/darkly/cart.png) · [Phone cart](docs/screenshots/cart-mobile.png)
+
 ## My orders
 
 **My orders** opens on your active purchases. Each row shows what you ordered, the quantity, the receiving character, the seller or team, status, deadline and price. Select **View** for the order details. Sellers and importers can switch to **Sales** or **Both**.
@@ -80,7 +89,7 @@ Select **Seeder view** to bring back management controls. This choice lasts for 
 
 **Delivery.** Checkout reserves stock once and starts the delivery and withdrawal clocks. Eligible team members get an invitation through their selected AA and Discord channels. The **Order queue** shows the item, quantity, total, location, reference and deadline alongside the buyer’s current AA main and corporation. Search by main or corporation, or copy the main’s name. If the main is missing, the queue shows “Main unavailable”. The selected delivery character and buyer notes stay private until claim. Select **Claim** before sending anything. Only the first successful claimant receives the delivery details and uses their own character or corporation contract sources. The buyer can see which seeder took the order.
 
-**Bulk claims.** In **Order queue**, select a listing such as DPS Svipul, then **Claim all**. With **All matching orders** selected, this covers every unassigned order matching the current search and filters across all pages. Select checkboxes and **Claim selected** for a smaller set on one page. Your own purchases are excluded. If another seeder claims one of the selected orders first, review the refreshed queue and try again. New orders arriving after the page loaded stay in the queue.
+**Bulk claims.** In **Order queue**, select a listing such as DPS Svipul, then **Claim all**. With **All matching orders** selected, this covers every unassigned order matching the current search and filters across all pages. Select checkboxes and **Claim selected** for a smaller set on one page. Both buttons ask for confirmation with the order count, unit count and exact total ISK. Your own purchases are excluded. If another seeder claims one of the selected orders first, review the refreshed queue and try again. New orders arriving after the page loaded stay in the queue.
 
 **Handoffs.** Use **Return to team** only if you have not sent a contract or handed over the goods. The button disappears after AA detects a contract or you request direct trade confirmation. The handoff keeps the reservation and original deadlines. **Decline** closes the order and restores reserved stock. Removing a member from the AA group ends their shared catalogue and queue access. Already assigned orders stay with their individual seller, so hand off any unsent orders before removing a seeder. Listings with no eligible seeders are hidden from buyers.
 
@@ -176,10 +185,16 @@ With immediate DMs, when a seller receives an order, an accepted import quote or
 
 The [seller’s order page](docs/screenshots/darkly/delivery.png) includes the same three values with individual copy buttons. Prices copy as exact decimal amounts without thousands separators, abbreviations or currency text. For example, two ships at 235 M ISK each copy as `470000000`. If clipboard access is blocked, the browser shows the value for manual copying.
 
+### Discord DM fallbacks
+
+AA superusers can open **Admin → AAmazon → Discord DM fallbacks** to add an AA user and verified Discord user ID for the configured server. Use this for a server owner who cannot register through Multiverse. Verify both identities before adding a mapping. Delete the entry to revoke it. An entry grants no AA or Discord permissions and does not create a Multiverse registration.
+
+A regular activated registration takes priority. Pending registrations and conflicting identities prevent fallback delivery. This applies to immediate DMs and summaries for new events only. Both forms of delivery still require access to AAmazon and the configured server, and respect personal notification settings.
+
 ### Delivery and troubleshooting
 
 - Check **Admin → AAmazon → Discord deliveries** for the order reference, recipient, event, result and retry time. **Sent** means Discord accepted the message. **Skipped** includes muted notifications, stale alerts and failed access or account checks. **Failed** indicates a permanent error or exhausted retries. A blocked DM can fail independently of the other participant's message.
-- A user needs active AA access to AAmazon and the selected Multiverse server, with one unambiguous activated Discord account there. Workers recheck access and skip newly linked accounts for earlier events. They never fall back to another guild, a public channel or a username lookup.
+- A user needs active AA access to AAmazon and the selected Multiverse server, with one unambiguous activated Discord account there or an approved DM fallback. Workers recheck access and skip newly linked accounts for earlier events. They never fall back to another guild, a public channel or a username lookup.
 - Messages include the item title, receiving character and location when applicable. Notes, fitted ship details, pasted lists and Janice URLs remain on the AA page. The queue receives only a delivery ID. AAmazon clears the pending message body after a final result.
 - Workers preserve event order per participant and order. They retry connection failures, server errors and [Discord rate limits](https://docs.discord.com/developers/topics/rate-limits) up to five total attempts, respecting retry delays. A unique event and user pair, a worker lease and a stable [message nonce](https://docs.discord.com/developers/resources/message#create-message) reduce duplicate sends. Discord can still deliver a duplicate if an acknowledgement is lost and the retry falls outside its deduplication window.
 

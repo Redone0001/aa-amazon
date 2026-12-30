@@ -8,6 +8,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Exists, F, OuterRef, Q
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -16,9 +17,10 @@ from django.views.decorators.http import require_http_methods, require_POST
 from esi.decorators import token_required
 from kombu.exceptions import OperationalError
 
-from . import contracts, discord, fulfillment, orders, preferences, sales, schedules, teams
+from . import cart, contracts, discord, fulfillment, orders, preferences, sales, schedules, teams
 from .forms import ImportForm, ListingForm, PurchaseForm, TermsForm
 from .models import (
+    CartLine,
     Category,
     ContractSource,
     ImporterRegistration,
@@ -90,6 +92,7 @@ def page(request, template, title, section, **context):
             "title": title,
             "section": section,
             "fulfiller": orders.can_fulfill(request.user),
+            "cart_count": CartLine.objects.filter(buyer=request.user).count(),
             **context,
         },
     )
@@ -427,6 +430,60 @@ def watch_stock(request, pk):
 
 @access
 @not_while_impersonating
+@require_POST
+def add_to_cart(request, pk):
+    item = get_object_or_404(available(request.user), pk=pk)
+    inline = request.headers.get("Accept") == "application/json"
+    try:
+        cart.add(request.user, item)
+    except ValidationError as exc:
+        if inline:
+            return JsonResponse({"error": exc.messages[0]}, status=409)
+        messages.error(request, exc.messages[0])
+    else:
+        if inline:
+            return JsonResponse({"count": CartLine.objects.filter(buyer=request.user).count()})
+        messages.success(request, f"{item.title} added to cart.")
+    url = reverse("aamazon:market")
+    if request.GET:
+        url += "?" + request.GET.urlencode()
+    return redirect(url + f"#listing-{pk}")
+
+
+@access
+@not_while_impersonating
+@require_http_methods(["GET", "POST"])
+def shopping_cart(request):
+    data = request.POST if request.method == "POST" else None
+    if data is not None:
+        try:
+            result = cart.submit(request.user, data)
+        except ValidationError as exc:
+            messages.error(request, exc.messages[0])
+        else:
+            if result:
+                messages.success(request, result)
+                if not data.get("remove"):
+                    if data.get("action") == "place":
+                        return redirect("aamazon:orders")
+                    if data.get("action") == "shop":
+                        return redirect("aamazon:market")
+                return redirect("aamazon:cart")
+    review = cart.review(request.user, data)
+    if data is not None and review["snapshot"] != data.get("snapshot"):
+        review = cart.review(request.user)
+    return page(
+        request,
+        "cart",
+        "Shopping cart",
+        "cart",
+        buyer_view=in_buyer_view(request),
+        cart=review,
+    )
+
+
+@access
+@not_while_impersonating
 def checkout(request, pk=None):
     item = get_object_or_404(available(request.user), pk=pk) if pk is not None else None
     if item and item.seller_id == request.user.pk:
@@ -437,6 +494,14 @@ def checkout(request, pk=None):
     )
     if form.is_valid():
         try:
+            if item and request.POST.get("action") == "cart":
+                cart.add(
+                    request.user,
+                    item,
+                    **{k: form.cleaned_data[k] for k in ("recipient", "quantity", "note")},
+                )
+                messages.success(request, f"{item.title} added to cart.")
+                return redirect("aamazon:cart")
             order = orders.place_order(request.user, form.cleaned_data, item)
         except ValidationError as exc:
             form.add_error(None, exc)
