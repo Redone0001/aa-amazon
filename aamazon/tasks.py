@@ -1,9 +1,9 @@
 from celery import shared_task
 
 from . import digests
-from .contracts import sync_source
+from .contracts import TRACKED_STATUSES, sync_source
 from .discord import ready_deliveries, send_delivery
-from .models import ContractSource, DiscordDelivery, Order, Status
+from .models import ContractSource, DiscordDelivery, Order
 
 
 @shared_task
@@ -13,7 +13,7 @@ def check_source(source_id):
 
 @shared_task
 def check_contracts():
-    pending = Order.objects.filter(status__in=[Status.OPEN, Status.SENT]).values("seller_id")
+    pending = Order.objects.filter(status__in=TRACKED_STATUSES).values("seller_id")
     sources = ContractSource.objects.filter(seller_id__in=pending, token__isnull=False)
     for pk in sources.values_list("pk", flat=True).iterator():
         check_source.delay(pk)

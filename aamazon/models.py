@@ -263,6 +263,7 @@ class Order(models.Model):
     seller_name = models.CharField(max_length=254, blank=True)
     # Snapshot the team independently of the listing and the pilot fulfilling this order.
     team = models.ForeignKey(SeedingTeam, null=True, on_delete=models.PROTECT)
+    # When a seeder claimed the order or the current importer took it by quoting.
     claimed_at = models.DateTimeField(null=True)
     recipient_id = models.PositiveBigIntegerField()
     recipient_name = models.CharField(max_length=254)
@@ -326,6 +327,15 @@ class Order(models.Model):
     @property
     def is_import(self):
         return self.category == "import"
+
+    @property
+    def pending_quote(self):
+        return self.is_import and self.status == Status.QUOTED
+
+    @property
+    def quote_started_at(self):
+        # Older pending quotes have no assignment timestamp. Their last change was the quote.
+        return self.claimed_at or (self.updated_at if self.pending_quote else None)
 
     @property
     def is_live(self):

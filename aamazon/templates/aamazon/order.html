@@ -68,23 +68,37 @@
             {% if quoting %}
                 <h3 class="h5 fw-bold mb-3">Quote this import</h3>
                 {% include "aamazon/terms.html" with price_label="Total including import fees" %}
-                <p class="small text-body-secondary">Wait for the buyer to accept before importing. The delivery estimate starts at acceptance.</p>
+                <p class="small text-body-secondary">After sending the quote you can prepare a private contract. The buyer can still decline until they accept in AA or EVE.</p>
                 <button class="btn btn-primary" type="submit" name="action" value="quote">Send quote</button>
             {% elif order.status == "requested" %}
                 <h3 class="h5 fw-bold">Waiting for an importer</h3>
                 <p class="mb-0">Your quote will appear here. <a href="{% url 'aamazon:notifications' %}">Choose how to receive updates</a>.</p>
             {% elif order.status == "quoted" %}
                 <h3 class="h5 fw-bold mb-3">Import quote</h3>
-                <p class="fs-4 fw-bold mb-1 copy-value">{{ order.total|isk }}{% include "aamazon/copy.html" with value=order.total|contract_isk label="Copy exact total" only %}</p>
-                <p>Delivery in {{ order.delivery_hours|duration }} from acceptance.</p>
+                {% if buyer or order.contract_id %}
+                    <p class="fs-4 fw-bold mb-1 copy-value">{{ order.total|isk }}{% include "aamazon/copy.html" with value=order.total|contract_isk label="Copy exact total" only %}</p>
+                {% endif %}
+                {% if order.contract_id %}
+                    <h4 class="h6 fw-bold mt-3">Contract sent · quote pending</h4>
+                    <p class="small">Contract {{ order.contract_id|unlocalize }} expires {{ order.contract_expiry|utc|date:"j M Y, H:i" }} UTC.</p>
+                {% elif seller %}
+                    <h4 class="h6 fw-bold">Send a private item exchange</h4>
+                    {% include "aamazon/contract_fields.html" with recipient=order.recipient_name total=order.total reference=order.reference only %}
+                    {% if fulfiller %}
+                        <p class="small">{% if connected %}Use a character or corporation linked in{% else %}For automatic acceptance, link your issuing character or corporation in{% endif %} <a class="text-reset" href="{% url 'aamazon:sources' %}">Contract sync</a>.</p>
+                    {% endif %}
+                {% endif %}
                 {% if buyer %}
-                    <p class="small text-body-secondary">After accepting, you can withdraw an unfulfilled order {{ policy.withdrawal_grace_hours|duration }} after the delivery estimate.</p>
+                    <p>Check the items, price and location in EVE. Accepting a matching contract as <strong>{{ order.recipient_name }}</strong> also accepts this quote and completes the order on sync.</p>
+                    <p class="small text-body-secondary">Delivery in {{ order.delivery_hours|duration }} from acceptance here. You can withdraw an unfulfilled order {{ policy.withdrawal_grace_hours|duration }} after that estimate, once any outstanding contract expires.</p>
+                    <p class="small border-top pt-3"><strong>AAmazon cannot cancel an EVE contract.</strong> If you decline or withdraw here, reject any outstanding contract in EVE too.</p>
                     <div class="d-flex gap-2 flex-wrap">
                         <button class="btn btn-primary" name="action" value="accept">Accept quote</button>
                         <button class="btn btn-outline-secondary" name="action" value="release">Decline quote</button>
                     </div>
                 {% else %}
-                    <p>Wait for the buyer to accept before importing.</p>
+                    <p class="small">The buyer can still decline. If they accept the matching EVE contract, sync accepts the quote and completes the order.</p>
+                    <p class="small border-top pt-3"><strong>AAmazon cannot cancel an EVE contract.</strong> Cancel it in EVE if you retract the quote or the buyer declines or withdraws.</p>
                     <button class="btn btn-outline-secondary" name="action" value="release">Retract quote</button>
                 {% endif %}
             {% elif order.needs_seeder %}

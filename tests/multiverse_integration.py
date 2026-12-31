@@ -367,6 +367,38 @@ def test_import_participants_and_quotes(guild, buyer, importer, seller):
     assert DiscordDelivery.objects.count() == 5
 
 
+def test_early_contract_instructions_expire_and_completion_sends_one_update(
+    guild, buyer, importer, offline
+):
+    request = orders.place_order(buyer, checkout(buyer))
+    quote = orders.change_order(
+        importer, request.pk, request.revision, "quote", {"price": 1250000000, "delivery_hours": 48}
+    )
+    instructions = delivery(quote, importer, Notice.QUOTED)
+    assert "Contract title" in str(instructions.payload)
+    assert "1250000000" in str(instructions.payload)
+    assert "Contract title" not in str(delivery(quote, buyer, Notice.QUOTED).payload)
+    source = contracts.register_source(importer, token_for(importer), False)
+    contract = contract_for(source, quote)
+    assert contracts.apply_contract(source, quote.pk, contract)
+    tasks.deliver_discord(instructions.pk)
+    instructions.refresh_from_db()
+    assert instructions.state == State.SKIPPED
+    for user in (buyer, importer):
+        dm = str(delivery(quote, user, Notice.CONTRACT).payload)
+        assert "quote pending" in dm and "cannot cancel" in dm
+        assert "Contract title" not in dm and "Delivery due" not in dm
+    contract.status = "finished"
+    contract.acceptor_id = quote.recipient_id
+    assert contracts.apply_contract(source, quote.pk, contract)
+    assert not contracts.apply_contract(source, quote.pk, contract)
+    assert not DiscordDelivery.objects.filter(kind=Notice.ACCEPTED.name).exists()
+    for user in (buyer, importer):
+        dm = str(delivery(quote, user, Notice.COMPLETED).payload)
+        assert "accepted automatically" in dm and "Contract title" not in dm
+        assert "secret" not in dm
+
+
 def test_new_request_notifies_each_registered_importer_once(
     guild, client, buyer, importer, seller, offline, django_capture_on_commit_callbacks
 ):

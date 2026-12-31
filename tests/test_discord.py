@@ -60,13 +60,15 @@ def test_embed_plain_values_and_button(order, settings):
     assert f"<t:{int(order.due_at.timestamp())}:R>" in str(embed)
 
 
-@pytest.mark.parametrize("kind", [Notice.PLACED, Notice.ACCEPTED, Notice.REOPENED])
+@pytest.mark.parametrize("kind", [Notice.PLACED, Notice.QUOTED, Notice.ACCEPTED, Notice.REOPENED])
 def test_seller_receives_three_independent_contract_values(order, kind):
     event = order.events.get()
     event.order.recipient_name = "Iris O'Vale"
     event.order.unit_price = Decimal("125000000.05")
-    if kind == Notice.ACCEPTED:
+    if kind in (Notice.QUOTED, Notice.ACCEPTED):
         event.order.category = "import"
+    if kind == Notice.QUOTED:
+        event.order.status = "quoted"
     seller = message_payload(event, kind, buyer=False)["embeds"][0]
     fields = seller["fields"]
     assert [f["value"] for f in fields if f["value"].startswith("```")] == [
@@ -76,7 +78,6 @@ def test_seller_receives_three_independent_contract_values(order, kind):
     ]
     assert all(not f["inline"] for f in fields[:3])
     assert "```" not in str(message_payload(event, kind, buyer=True))
-    assert "```" not in str(message_payload(event, Notice.QUOTED, buyer=False))
 
 
 def test_code_block_does_not_allow_markdown_injection(order):

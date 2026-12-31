@@ -235,6 +235,21 @@ def eligible_event_time(delivery, user):
 
 def can_receive_order(delivery, user):
     order = delivery.event.order
+    if order.is_import and delivery.kind in (
+        Notice.QUOTED.name,
+        Notice.ACCEPTED.name,
+        Notice.CONTRACT.name,
+        Notice.REOPENED.name,
+    ):
+        # A later quote, contract, cancellation or completion supersedes old instructions.
+        if order.events.filter(pk__gt=delivery.event_id).exists():
+            return False
+        if (
+            user.pk == order.seller_id
+            and order.pending_quote
+            and not user.has_perm("aamazon.import_goods")
+        ):
+            return False
     if (
         order.combined_id
         and user.pk == order.seller_id

@@ -72,7 +72,7 @@
                 </div>
                 <p class="small text-body-secondary">The seller has {{ item.delivery_hours|duration }} to deliver. You can withdraw an unfulfilled order {{ policy.withdrawal_grace_hours|duration }} after that estimate.</p>
             {% else %}
-                <p class="small text-body-secondary">Importers can see your request and quote a total in ISK. Delivery time starts when you accept a quote. You can withdraw freely until then.</p>
+                <p class="small text-body-secondary">Importers can see your request and quote a total in ISK. You can withdraw until you accept the quote here or accept the matching contract in EVE.</p>
             {% endif %}
             <div class="d-flex flex-wrap gap-2">
                 <button class="btn btn-primary" type="submit">{% if item %}Place order{% else %}Request import{% endif %}</button>

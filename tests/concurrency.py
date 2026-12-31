@@ -210,3 +210,53 @@ def test_overlapping_cart_checkouts(retry):
     assert set(Order.objects.values_list("buyer_id", flat=True)) == set(results) - {None}
     assert not Listing.objects.filter(stock__gt=0).exists()
     assert CartLine.objects.count() == (0 if retry else 2)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("other", ["sync", "release", "withdraw"])
+def test_quote_completion_races_have_one_winner(other, buyer, importer):
+    from aamazon import contracts
+    from aamazon.models import Status
+
+    from .helpers import contract_for, token_for
+
+    request = orders.place_order(
+        buyer,
+        dict(
+            recipient=buyer.profile.main_character,
+            ticket=order_reference(),
+            note="",
+            title="Import",
+            items="EMP S 1000",
+            location="Jita",
+        ),
+    )
+    order = orders.change_order(
+        importer, request.pk, request.revision, "quote", {"price": 100, "delivery_hours": 24}
+    )
+    source = contracts.register_source(importer, token_for(importer), False)
+    contract = contract_for(source, order, status="finished", acceptor_id=order.recipient_id)
+    ready = Barrier(2, timeout=10)
+
+    def submit(action):
+        try:
+            ready.wait()
+            if action == "sync":
+                return contracts.apply_contract(source, order.pk, contract)
+            orders.change_order(buyer, order.pk, order.revision, action)
+            return True
+        except ValidationError:
+            return False
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(submit, ["sync", other], timeout=30))
+    assert results.count(True) == 1
+    order.refresh_from_db()
+    assert order.events.count() == 3
+    if results[0] or other == "sync":
+        assert order.status == Status.COMPLETED and order.contract_id == contract.contract_id
+    else:
+        assert order.status == (Status.REQUESTED if other == "release" else Status.WITHDRAWN)
+        assert not order.contract_id and not order.committed_at

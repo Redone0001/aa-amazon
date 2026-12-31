@@ -99,10 +99,12 @@ def record(order, actor, message, *, kind, former_seller=None, seeders=None):
         )
 
 
-def commit_terms(order):
+def commit_terms(order, *, accepted_at=None):
     grace = MarketSettings.get_solo().withdrawal_grace_hours
-    order.status = Status.OPEN
-    order.committed_at = timezone.now()
+    if order.pending_quote:
+        order.claimed_at = order.quote_started_at
+    order.status = Status.SENT if order.contract_id else Status.OPEN
+    order.committed_at = accepted_at or timezone.now()
     order.due_at = order.committed_at + timedelta(hours=order.delivery_hours)
     order.withdraw_at = order.due_at + timedelta(hours=grace)
 
@@ -356,11 +358,15 @@ def change_combined(user, pk, revision, action, group_id):
 
 
 def withdraw(order, actor):
+    message = "Order withdrawn."
+    if order.pending_quote:
+        order.contract_id = order.contract_expiry = None
+        message = "Import request withdrawn. AAmazon cannot cancel a contract in EVE."
     order.status = Status.WITHDRAWN
     order.revision += 1
     order.save()
     release_stock(order)
-    record(order, actor, "Order withdrawn.", kind=Notice.WITHDRAWN)
+    record(order, actor, message, kind=Notice.WITHDRAWN)
 
 
 @transaction.atomic
@@ -389,6 +395,7 @@ def change_order(user, pk, revision, action, terms=None):
         order.seller_name = actor
         order.unit_price = terms["price"]
         order.delivery_hours = terms["delivery_hours"]
+        order.claimed_at = timezone.now()
         order.status = Status.QUOTED
         message = "Import quote submitted."
         kind = Notice.QUOTED
@@ -400,14 +407,20 @@ def change_order(user, pk, revision, action, terms=None):
                 "The importer is unavailable. Decline this quote to request another."
             )
         commit_terms(order)
-        message = "Quote accepted. Import in progress."
+        message = (
+            "Quote accepted. The existing contract is awaiting acceptance in EVE."
+            if order.contract_id
+            else "Quote accepted. Import in progress."
+        )
         kind = Notice.ACCEPTED
     elif action == "release" and (buyer or seller) and order.status == Status.QUOTED:
         former_seller = order.seller
         order.seller = order.unit_price = order.delivery_hours = None
+        order.claimed_at = order.contract_id = order.contract_expiry = None
         order.seller_name = ""
         order.status = Status.REQUESTED
         message = "Quote declined." if buyer else "Quote retracted."
+        message += " AAmazon cannot cancel a contract in EVE."
         kind = Notice.QUOTE_DECLINED if buyer else Notice.RETRACTED
     elif action == "return_to_team" and seller and order.can_return_to_team:
         seeders = teams.members(order.team, buyer_id=order.buyer_id)

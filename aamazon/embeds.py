@@ -51,13 +51,13 @@ class Notice(Enum):
         "Import requested",
         PURPLE,
         "Your request is on the import desk. You can withdraw it until you accept a quote.",
-        "Quote a total including fees and an estimated delivery time. Wait for the buyer to accept before importing.",
+        "Quote a total including fees and an estimated delivery time. The buyer can decline until they accept.",
     )
     QUOTED = (
         "Import quote ready",
         PURPLE,
-        "Review the total and delivery time. The delivery clock starts when you accept.",
-        "Your quote is with the buyer. Wait for acceptance before importing.",
+        "Review the price and delivery time. Accept here or accept the matching EVE contract after checking the goods.",
+        "You can send a private item exchange now from a linked source. The buyer can still decline. AAmazon cannot cancel an EVE contract.",
     )
     ACCEPTED = (
         "Import quote accepted",
@@ -160,11 +160,17 @@ def message_payload(event, kind, *, buyer):
     invitation = not buyer and kind is Notice.REQUESTED
     released = not buyer and kind in (Notice.QUOTE_DECLINED, Notice.RETRACTED)
     seeding = not buyer and kind in (Notice.TEAM_ORDER, Notice.RETURNED)
-    sending = not buyer and kind in (
-        Notice.PLACED,
-        Notice.ACCEPTED,
-        Notice.REOPENED,
-        Notice.CLAIMED,
+    sending = (
+        not buyer
+        and not order.eve_contract_id
+        and kind
+        in (
+            Notice.PLACED,
+            Notice.QUOTED,
+            Notice.ACCEPTED,
+            Notice.REOPENED,
+            Notice.CLAIMED,
+        )
     )
     item = plain(order.title)
     if order.quantity > 1:
@@ -217,11 +223,34 @@ def message_payload(event, kind, *, buyer):
     if not sending:
         field("Order reference", f"`{order.reference}`")
 
+    title = "New import request" if invitation else kind.title
+    text = kind.buyer if buyer else kind.seller
+    if order.pending_quote and kind is Notice.CONTRACT:
+        title = "Contract sent · quote pending"
+        text = (
+            "Check the items, price and location. Accepting this contract in EVE also accepts the quote."
+            if buyer
+            else "The quote stays pending until the buyer accepts in AA or EVE."
+        )
+        text += " AAmazon cannot cancel an EVE contract."
+    elif order.pending_quote and kind is Notice.REOPENED:
+        title = "Contract closed · quote pending"
+        text = "The contract is no longer available. The quote remains open."
+    elif kind is Notice.ACCEPTED and order.eve_contract_id:
+        text = "The quote has been accepted. The existing contract still awaits acceptance in EVE."
+    elif kind is Notice.COMPLETED and order.is_import and order.completed_at == order.committed_at:
+        text = "The buyer accepted the contract in EVE. The quote was accepted automatically and the order is complete."
+    elif (
+        order.is_import
+        and not order.committed_at
+        and kind in (Notice.QUOTE_DECLINED, Notice.RETRACTED, Notice.WITHDRAWN)
+    ):
+        text += " AAmazon cannot cancel an EVE contract."
     side = "Purchase" if buyer else ("Import" if order.is_import else "Sale")
     embed = {
         "author": {"name": "AAmazon  ·  Import desk" if invitation else f"AAmazon  ·  {side}"},
-        "title": "New import request" if invitation else kind.title,
-        "description": f"**{item}**\n{kind.buyer if buyer else kind.seller}",
+        "title": title,
+        "description": f"**{item}**\n{text}",
         "color": kind.color,
         "fields": fields,
         "footer": {"text": plain(settings.SITE_NAME)[:100] or "Alliance Auth"},
@@ -300,10 +329,15 @@ def summary_payload(deliveries, when):
             direct = ("View order", reverse("aamazon:order", args=[order.pk]))
             buyer = row.user_id == order.buyer_id
             action = Notice[row.kind].title
+            if order.pending_quote and row.kind in ("CONTRACT", "REOPENED"):
+                action = (
+                    "Contract sent · quote pending" if order.contract_id else "Quote still pending"
+                )
             title, quantity = order.title, order.quantity
             price = (
                 order.total
-                if row.kind
+                if not order.pending_quote
+                and row.kind
                 in {
                     "PLACED",
                     "ACCEPTED",

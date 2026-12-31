@@ -12,9 +12,10 @@ from esi.openapi_clients import ESIClientProvider
 from . import __version__, fulfillment
 from .embeds import Notice
 from .models import CombinedContract, ContractSource, Order, Status
-from .orders import can_fulfill, record, reopen_group
+from .orders import can_fulfill, commit_terms, record, reopen_group
 
 logger = logging.getLogger(__name__)
+TRACKED_STATUSES = (Status.QUOTED, Status.OPEN, Status.SENT)
 CHARACTER_SCOPE = "esi-contracts.read_character_contracts.v1"
 CORPORATION_SCOPE = "esi-contracts.read_corporation_contracts.v1"
 esi = ESIClientProvider(
@@ -84,9 +85,18 @@ def fetch_contracts(source):
 
 def matches(source, order, contract):
     delivery = order.combined or order
-    earliest = (
-        order.combined.created_at if order.combined_id else (order.claimed_at or order.committed_at)
-    )
+    if order.is_import and order.quote_started_at:
+        # A previous quote may have had the same importer, reference and price.
+        earliest = order.quote_started_at
+    else:
+        started = (
+            order.combined.created_at
+            if order.combined_id
+            else (order.claimed_at or order.committed_at)
+        )
+        if not started:
+            return False
+        earliest = started.replace(microsecond=0)
     issuer = contract.issuer_corporation_id if source.corporate else contract.issuer_id
     return (
         contract.for_corporation == source.corporate
@@ -98,7 +108,7 @@ def matches(source, order, contract):
         and contract.price is not None
         and Decimal(str(contract.price)) == delivery.total
         and not contract.reward
-        and contract.date_issued >= earliest.replace(microsecond=0)
+        and contract.date_issued >= earliest
         and (delivery.contract_id is None or delivery.contract_id == contract.contract_id)
     )
 
@@ -107,7 +117,7 @@ def matches(source, order, contract):
 def apply_contract(source, pk, contract):
     # Recheck after the network round trip. A buyer may already have confirmed or withdrawn.
     candidates = Order.objects.filter(
-        pk=pk, seller_id=source.seller_id, status__in=(Status.OPEN, Status.SENT)
+        pk=pk, seller_id=source.seller_id, status__in=TRACKED_STATUSES
     )
     group_id = candidates.values_list("combined_id", flat=True).first()
     if group_id:
@@ -119,9 +129,12 @@ def apply_contract(source, pk, contract):
     if not rows:
         return False
     order = rows[0]
+    pending = order.pending_quote
+    if pending and not source.seller.has_perms(("aamazon.basic_access", "aamazon.import_goods")):
+        return False
     if (
         order.seller_id != source.seller_id
-        or not order.is_live
+        or not (order.is_live or pending)
         or not matches(source, order, contract)
     ):
         return False
@@ -134,20 +147,29 @@ def apply_contract(source, pk, contract):
     now = timezone.now()
     if contract.status == "finished" and contract.acceptor_id == order.recipient_id:
         status = Status.COMPLETED
+        completed_at = contract.date_completed or getattr(contract, "date_accepted", None) or now
         message = f"Contract {contract.contract_id} completed."
+        if pending:
+            # One atomic transition and one completion notice. Never ask the importer
+            # to send another contract for goods the buyer has already received.
+            commit_terms(order, accepted_at=completed_at)
+            message = f"Quote accepted automatically and order completed through EVE contract {contract.contract_id}."
         kind = Notice.COMPLETED
     elif contract.status == "outstanding" and contract.date_expired > now:
-        if order.status == Status.SENT:
+        if order.eve_contract_id:
             return False
-        status = Status.SENT
+        status = Status.QUOTED if pending else Status.SENT
         message = f"Contract {contract.contract_id} issued."
+        if pending:
+            message += " Quote still pending. Accepting the contract in EVE also accepts the quote."
         kind = Notice.CONTRACT
-    elif order.status == Status.SENT and (
+    elif order.eve_contract_id and (
         contract.status in {"cancelled", "rejected", "failed", "deleted", "reversed"}
         or (contract.status == "outstanding" and contract.date_expired <= now)
     ):
-        status = Status.OPEN
-        message = f"Contract {contract.contract_id} expired or was cancelled. Order reopened."
+        status = Status.QUOTED if pending else Status.OPEN
+        message = f"Contract {contract.contract_id} is no longer available. "
+        message += "Quote still pending." if pending else "Order reopened."
         kind = Notice.REOPENED
     else:
         return False
@@ -159,11 +181,13 @@ def apply_contract(source, pk, contract):
         order.combined.contract_id = contract.contract_id
         order.combined.save(update_fields=["contract_id"])
     else:
-        order.contract_id = contract.contract_id if status != Status.OPEN else None
+        if pending:
+            order.claimed_at = order.quote_started_at
+        order.contract_id = None if kind is Notice.REOPENED else contract.contract_id
     for row in rows:
         row.status = status
         if status == Status.COMPLETED:
-            row.completed_at = contract.date_completed or now
+            row.completed_at = completed_at
         row.contract_expiry = contract.date_expired if row.eve_contract_id else None
         row.revision += 1
         row.save()
@@ -192,7 +216,7 @@ def sync_source(pk):
         pending = {
             combined or reference: order_pk
             for reference, combined, order_pk in Order.objects.filter(
-                seller_id=source.seller_id, status__in=(Status.OPEN, Status.SENT)
+                seller_id=source.seller_id, status__in=TRACKED_STATUSES
             ).values_list("reference", "combined__reference", "pk")
         }
         for contract in contracts:

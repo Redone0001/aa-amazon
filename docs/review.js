@@ -32,7 +32,9 @@ const screens = [
     ["desk", "Import desk", "Importers can register for alerts when a buyer submits a new request."],
     ["desk-registered", "Import alerts", "Unregister to stop alerts. You can still browse requests and send quotes."],
     ["quote", "Send quote", "The importer quotes the total price, including fees, and a delivery estimate."],
-    ["accept", "Review quote", "The buyer can accept, decline to seek another quote or withdraw the request."]
+    ["quote-contract", "Contract a quote", "Copy the receiving character, exact price and title before the buyer has accepted the quote."],
+    ["accept", "Review quote", "The buyer can accept, decline to seek another quote or withdraw the request."],
+    ["quote-sent", "Contract pending", "Accepting the matching EVE contract completes the import on sync. AA cannot cancel an EVE contract."]
 ];
 const dark = document.documentElement.dataset.theme === "darkly";
 const theme = dark ? "Darkly" : "Flatly";

@@ -6,20 +6,20 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Version 0.14.0 adds a [team order queue](#team-seeding) with multiple listing filters, a breakdown by listing and running ISK and unit totals. Select orders across pages and review packed volume before claiming them together.
+Version 0.15.0 lets importers [send a contract for a pending quote](#imports). When the intended character accepts a matching private item exchange, contract sync accepts the quote and completes the order.
 
-**Upgrading from 0.12.0 or 0.13.0** requires installing the package, collecting static files and reloading AA’s web processes. There is no database migration. Refresh any open team pages before claiming orders or preparing contracts. Packed volume uses the site's optional `eve_sde` item data.
+**Upgrading from 0.14.0** requires installing the package, reloading AA’s web processes and restarting its Celery workers. No database migration or schedule change is needed. Contract sync includes existing pending quotes. From 0.12.0 or 0.13.0, also collect static files and refresh open team pages.
 
 **Upgrading from 0.11.0** requires migration `0010_cart_and_discord_recipients`. Back up your database, install the package, run `python manage.py migrate aamazon`, collect static files and reload AA's web processes and workers. Existing orders and Discord registrations keep their settings.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.14.0-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.15.0-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.14.0) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.15.0) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.14.0/aa_amazon-0.14.0-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.15.0/aa_amazon-0.15.0-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -188,7 +188,7 @@ By default, both participants receive their own summary. The table describes the
 | Team order placed or returned | Buyer update and a link to the matching queue entry for eligible seeders. The invitation omits the buyer’s details. |
 | Team order claimed | Buyer update and copyable contract details for the assigned seeder. |
 | Import requested | Buyer confirmation and a separate **Review request** invitation for each registered importer except the buyer. |
-| Quote submitted or accepted | Buyer and importer. The buyer can open **Review quote** from the offer. |
+| Quote submitted or accepted | Buyer and importer. The buyer can open **Review quote**. The importer can copy contract details from an immediate quote DM. |
 | Quote declined or retracted | Buyer gets the request link. The former importer gets the import desk link. |
 | Import withdrawn | Buyer and any assigned importer |
 | ESI detects a contract, completion or reopening | Buyer and seller, with the contract ID and expiry when relevant |
@@ -196,7 +196,7 @@ By default, both participants receive their own summary. The table describes the
 
 ### Copying contract details
 
-With immediate DMs, when a seller receives an order, an accepted import quote or a reopened order, the DM shows **Assign to**, **You receive** and **Contract title** as three separate code blocks. Use [Discord’s Copy Code control](https://discord.com/blog/discord-patch-notes-april-3-2025) where available or select the value manually. Create the private item exchange in EVE. The order link remains available for checking the complete fit, item list or buyer’s note.
+With immediate DMs, a new order, submitted or accepted quote, or reopened order gives the seller **Assign to**, **You receive** and **Contract title** as three separate code blocks when a contract is needed. Use [Discord’s Copy Code control](https://discord.com/blog/discord-patch-notes-april-3-2025) where available or select the value manually. Create the private item exchange in EVE. The order link remains available for checking the complete fit, item list or buyer’s note.
 
 The [seller’s order page](docs/screenshots/darkly/delivery.png) includes the same three values with individual copy buttons. Prices copy as exact decimal amounts without thousands separators, abbreviations or currency text. For example, two ships at 235 M ISK each copy as `470000000`. If clipboard access is blocked, the browser shows the value for manual copying.
 
@@ -254,12 +254,17 @@ Listings keep separate rows even if they share a title. The summary uses the cur
 
 A buyer selects **Request import**, pastes a single `https://janice.e-351.com/a/…` appraisal link or a plain item list, and chooses a recipient and destination. The importer opens the shared link or reads the pasted list. AAmazon stores the link without fetching the appraisal, exposing API keys or calculating a markup.
 
-Importers see unquoted requests under **Import desk**. One importer at a time quotes the full delivered price and estimate. The buyer can decline to return the request to the desk, or withdraw it freely before acceptance. An importer may retract an unaccepted quote. **Accept quote** starts both delivery and withdrawal timing. The accepted import follows the regular delivery flow.
+Importers see unquoted requests under **Import desk**. One importer at a time quotes the full delivered price and estimate. After **Send quote**, the importer can [copy the contract details](docs/screenshots/darkly/quote-contract.png) and issue a private item exchange from a character or corporation linked in **Contract sync**.
+
+- While the [contract is outstanding](docs/screenshots/darkly/quote-sent.png), the quote stays pending. It adds nothing to **Total to pay** and starts no deadline. If the contract expires, is rejected or is cancelled, the quote stays open for a replacement.
+- When the intended character accepts a matching contract in EVE, the next successful sync accepts the quote and completes the import in one step. Both parties receive a single completion update according to their notification settings. Check the contents, price and location in EVE first.
+- The buyer can still choose **Accept quote** in AA. This starts the normal delivery and withdrawal clocks. An existing contract stays linked and still needs acceptance in EVE.
+- Until acceptance, the buyer may decline or withdraw, and the importer may retract. **AAmazon cannot cancel an EVE contract.** Cancel or reject it in EVE too. Ending a quote stops tracking its contract. If a buyer has already accepted in EVE, wait for sync before taking any action in AA.
 
 ### EVE contracts
 
 - Under **Contract sync**, add any personal issuing characters or a corporation via a character with the necessary EVE access. Choose **Check now** to test a source. The task runs on an AA worker. Refresh the page to see the last check or an access error.
-- Create a private **item exchange** in EVE, assigned to the exact receiving character. Use the order reference or prepared group reference as the entire contract title. Charge the corresponding exact total with no reward. Issue it from a connected character or on behalf of a connected corporation after the order is committed.
+- Create a private **item exchange** in EVE, assigned to the exact receiving character. Use the order reference or prepared group reference as the entire contract title. Charge the corresponding exact total with no reward. Issue it from a connected character or on behalf of a connected corporation after the order is committed or the current import quote is submitted.
 - AAmazon matches issuer, personal assignment, reference, price and issue time. An outstanding match shows **Contract sent**. A finished match accepted by the recipient completes the order. Rejected, cancelled, failed or expired contracts reopen the order when observed, preserving its original deadlines.
 - **Check the actual contents and pickup location in EVE.** The app tracks the contract header and status. It cannot certify the fitting, items or service. ESI caches and the polling interval can delay updates. If a contract falls outside ESI history or checking fails, the buyer can still confirm receipt manually.
 

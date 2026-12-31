@@ -131,6 +131,7 @@
                         {% endif %}
                     </div></td>
                     <td data-field="Status"><div>{% include "aamazon/status.html" %}
+                        {% if order.pending_quote and order.contract_id %}<div class="small text-body-secondary mt-1">Contract sent</div>{% endif %}
                         {% if order.combined_id %}<div class="small text-body-secondary mt-1">{{ order.combined.reference }}</div>{% endif %}
                     </div></td>
                     {% if history %}

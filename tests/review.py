@@ -1,6 +1,7 @@
 """Run explicitly with pytest tests/review.py. Uses an isolated AA test site and demo pilots."""
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
@@ -10,11 +11,19 @@ import pytest
 from django.apps import apps
 from django.contrib.auth.models import Group
 from django.contrib.staticfiles import finders
+from django.db import connections
 from django.test import Client
 from playwright.sync_api import expect, sync_playwright
 
 from aamazon import contracts, orders
-from aamazon.models import Listing, MarketSettings, Order, SeedingTeam, order_reference
+from aamazon.models import (
+    ContractSource,
+    Listing,
+    MarketSettings,
+    Order,
+    SeedingTeam,
+    order_reference,
+)
 from aamazon.templatetags.aamazon import isk
 
 from .helpers import add_character, contract_for, path, pilot, token_for
@@ -124,6 +133,25 @@ def session(pilot):
     client = Client()
     client.force_login(pilot)
     return client.cookies["sessionid"].value
+
+
+def sync_demo_quote(pk, *, accepted=False):
+    """Run the simulated ESI update outside the browser's event loop."""
+
+    def update():
+        try:
+            order = Order.objects.get(pk=pk)
+            source = ContractSource.objects.get(seller_id=order.seller_id, corporate=False)
+            early = contract_for(source, order, contract_id=4100043)
+            if accepted:
+                early.status = "finished"
+                early.acceptor_id = order.recipient_id
+            assert contracts.apply_contract(source, order.pk, early)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        worker.submit(update).result()
 
 
 def route_assets(route, origin, logo):
@@ -368,6 +396,7 @@ def test_listing_scroll(live_server, settings, team, seeder, buyer, theme, width
 def test_market_theme(live_server, settings, theme, width, height):
     settings.DEFAULT_THEME = f"allianceauth.theme.{theme}.auth_hooks.{theme.title()}ThemeHook"
     main, seller, listing, open_request, request, sent = demo()
+    importer_buyer = session(open_request.buyer)
     teammate = pilot("Nova Fields", 90000106, "basic_access", "sell")
     group = Group.objects.create(name="Logistics staff")
     team = SeedingTeam.objects.create(name="Aurora Logistics", group=group)
@@ -580,6 +609,26 @@ def test_market_theme(live_server, settings, theme, width, height):
         capture("quote")
         page.get_by_role("button", name="Send quote").click()
         page.get_by_role("button", name="Retract quote").wait_for()
+        page.wait_for_load_state("domcontentloaded")
+        capture("quote-contract")
+        copy_value("Copy recipient name", open_request.recipient_name, ".copy-reference")
+        copy_value("Copy exact total", "156000000", ".copy-reference")
+        copy_value("Copy contract title", open_request.reference, ".copy-reference")
+        sync_demo_quote(open_request.pk)
+        visit("order", open_request.pk)
+        expect(page.get_by_role("button", name="Retract quote")).to_be_visible()
+        expect(page.locator(".copy-reference")).to_have_count(0)
+        page = login(importer_buyer)
+        visit("order", open_request.pk)
+        expect(page.get_by_role("button", name="Decline quote")).to_be_visible()
+        expect(page.get_by_role("button", name="Withdraw request")).to_be_visible()
+        expect(page.get_by_text("Contract sent · quote pending")).to_be_visible()
+        capture("quote-sent")
+        sync_demo_quote(open_request.pk, accepted=True)
+        visit("order", open_request.pk)
+        expect(page.get_by_text("Quote accepted automatically", exact=False)).to_be_visible()
+        expect(page.get_by_role("button", name="Accept quote")).to_have_count(0)
+        page = buyer_page
         visit("order", request.pk)
         capture("accept")
         page.get_by_role("button", name="Accept quote").click()
