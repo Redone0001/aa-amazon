@@ -14,10 +14,12 @@ from django.test import Client
 from playwright.sync_api import expect, sync_playwright
 
 from aamazon import contracts, orders
-from aamazon.models import Listing, MarketSettings, SeedingTeam, order_reference
+from aamazon.models import Listing, MarketSettings, Order, SeedingTeam, order_reference
+from aamazon.templatetags.aamazon import isk
 
 from .helpers import add_character, contract_for, path, pilot, token_for
 from .test_fulfillment import offer, sale
+from .test_queue import DEMO_TYPES, busy_queue
 
 SCREENSHOTS = Path("docs/screenshots")
 MOBILE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
@@ -166,7 +168,7 @@ def capture_page(page, name, theme, width, height):
                     .map(c => c <= .04045 ? c/12.92 : ((c+.055)/1.055)**2.4);
                 return r*.2126 + g*.7152 + b*.0722;
             }
-            const targets = '.market-results th, .market-results td, .market-results td .text-body-secondary, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary, .notice-panel a, .delete-link, .delete-panel .btn-danger, .order-switch a, .cart-layout :is(h3, dt, dd, output, label, .small, input, select, summary, .btn, strong), .cart-summary [data-count], .buy-actions .btn, .market-nav .badge, .claim-bar :is(label, select, button, .small), .delivery-card :is(h4, strong, label, .small, a, .btn, [data-total], .delivery-item > span, .form-check-input)';
+            const targets = '.market-results th, .market-results td, .market-results td .text-body-secondary, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary, .notice-panel a, .delete-link, .delete-panel .btn-danger, .order-switch a, .cart-layout :is(h3, dt, dd, output, label, .small, input, select, summary, .btn, strong), .cart-summary [data-count], .buy-actions .btn, .market-nav .badge, .queue :is(.queue-metrics a, label, select, input, button, .small, summary, .queue-breakdown a, strong, [data-hidden-count]), .delivery-card :is(h4, strong, label, .small, a, .btn, [data-total], .delivery-item > span, .form-check-input)';
             return [...document.querySelectorAll(targets)].filter(el => {
                 if (!el.getClientRects().length) return false;
                 const style = getComputedStyle(el);
@@ -197,7 +199,11 @@ def capture_page(page, name, theme, width, height):
             document.activeElement.blur();
             document.querySelectorAll('textarea,.nav-padding').forEach(el => el.scrollTop = 0);
         }""")
-        if not mobile or name != "market":
+        if name in ("team-queue", "team-breakdown", "team-listing-filter"):
+            page.set_viewport_size(
+                {"width": width, "height": max(height, 1540 if mobile else 1090)}
+            )
+        elif not mobile or name != "market":
             content = page.locator(".aamazon").evaluate("el => el.offsetHeight")
             page.set_viewport_size({"width": width, "height": max(height, content + 105)})
         page.screenshot(path=screenshots / f"{name}{'-mobile' if mobile else ''}.png")
@@ -651,13 +657,14 @@ def test_market_theme(live_server, settings, theme, width, height):
         page.get_by_text("Send an item exchange").wait_for()
         page = login(rhea)
         visit("team", team.pk)
-        assert page.get_by_role("button", name="Claim AA-").count() == 1
+        page.get_by_role("link", name="Full pipeline").click()
+        expect(page.get_by_role("button", name="Claim AA-")).to_have_count(1)
         buyers = page.locator('.team-queue td[data-field="Buyer"]')
-        assert buyers.count() == 2
+        expect(buyers).to_have_count(2)
         assert all(
             "Iris Vale" in cell and "Vale Industries" in cell for cell in buyers.all_inner_texts()
         )
-        capture("team-queue")
+        capture("team-pipeline")
         copy_value("Copy buyer main", "Iris Vale")
         page.get_by_role("link", name="Shared listings").click()
         page.get_by_text("5 available", exact=False).wait_for()
@@ -673,17 +680,28 @@ def test_market_theme(live_server, settings, theme, width, height):
         page.get_by_text("Unclaimed", exact=True).wait_for()
         page = seeder
         page.get_by_role("button", name="Return to team").click()
-        page.locator("#claim-scope").select_option(index=1)
-        assert page.get_by_role("checkbox", name="Select AA-").count() == 2
+        page.locator("#queue-filters").wait_for(state="attached")
+        if mobile:
+            page.get_by_role("button", name="Filters and sorting").click()
+        page.locator(".queue-listing summary").click()
+        page.locator('input[name="listing"]').first.check()
+        expect(page.get_by_role("button", name="Claim all", exact=True)).to_be_disabled()
+        page.get_by_role("button", name="Apply filters", exact=True).click()
+        expect(page.get_by_role("button", name="Claim all", exact=True)).to_be_enabled()
+        expect(page.get_by_role("checkbox", name="Select AA-")).to_have_count(2)
         chosen = page.get_by_role("checkbox", name="Select AA-").first
         chosen.check()
-        dismiss_next.append(True)
-        page.get_by_role("button", name="Claim selected").click()
-        assert "1 order · " in dialogs[-1]
-        assert f"{int(chosen.get_attribute('data-units')) * 248000000:,} ISK" in dialogs[-1]
+        selected_total = page.locator("[data-selected-total]").inner_text()
+        page.get_by_role("button", name="Review selected").click()
+        expect(page.locator("[data-selected-count]")).to_contain_text("1 order · ")
+        expect(page.locator("[data-selected-total]")).to_have_text(selected_total)
+        expect(page.locator("[data-selected-volume]")).to_have_text("Volume unknown")
         assert chosen.is_checked()
+        page.get_by_role("link", name="Back to queue").click()
+        dismiss_next.append(True)
         page.get_by_role("button", name="Claim all", exact=True).click()
         assert "2 orders · 5 units" in dialogs[-1] and "1,240,000,000 ISK" in dialogs[-1]
+        page.get_by_role("button", name="Claim all", exact=True).click()
         page.get_by_role("button", name="Prepare combined contract").wait_for()
         visit("deliveries", team.pk)
         capture("combine")
@@ -735,6 +753,9 @@ def test_market_theme(live_server, settings, theme, width, height):
         page.get_by_text("Your cart is empty").wait_for()
         capture("cart-empty")
         page.get_by_role("link", name="Browse marketplace").click()
+        # Inline feedback depends on the deferred marketplace script. An earlier click
+        # submits the regular form and follows its redirect instead.
+        page.wait_for_url(live_server.url + path("market"), wait_until="domcontentloaded")
         for count, ship in enumerate(("Scimitar", "Muninn", "Basilisk"), 1):
             page.get_by_role("button", name=f"Add {ship}").first.click()
             expect(page.locator("[data-cart-count]")).to_have_text(str(count))
@@ -791,3 +812,154 @@ def test_market_theme(live_server, settings, theme, width, height):
         expect(page.get_by_text("Your cart is empty")).to_be_visible()
         assert not errors, errors
         browser.close()
+
+
+@pytest.mark.parametrize("theme", ["flatly", "darkly"])
+@pytest.mark.parametrize(("width", "height"), [(1440, 940), (390, 844), (1024, 840)])
+def test_order_queue(live_server, settings, team, seller, buyer, theme, width, height):
+    settings.DEFAULT_THEME = f"allianceauth.theme.{theme}.auth_hooks.{theme.title()}ThemeHook"
+    rows = busy_queue(team, seller)
+    url = live_server.url + path("team", team.pk)
+    logo = [finders.find(f"allianceauth/icons/favicon-{px}x{px}.png") for px in (96, 32)]
+    key, outsider = session(seller), session(buyer)
+    with patch("aamazon.volume.lookup", return_value=DEMO_TYPES), sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        page = browser.new_page(
+            viewport={"width": width, "height": height}, user_agent=MOBILE if width < 600 else None
+        )
+        page.set_default_timeout(6200)
+        page.route("**/*", lambda route: route_assets(route, live_server.url, logo))
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.context.add_cookies([{"name": "sessionid", "value": outsider, "url": live_server.url}])
+        assert page.goto(url).status == 403
+        assert rows[0].reference not in page.content()
+        page.context.add_cookies([{"name": "sessionid", "value": key, "url": live_server.url}])
+        assert page.goto(url).status == 200
+        boxes = page.get_by_role("checkbox", name="Select AA-")
+        expect(boxes).to_have_count(50)
+        expect(page.get_by_text("65 to claim", exact=True)).to_be_visible()
+        assert (
+            "Private buyer note" not in page.content() and "Hidden recipient" not in page.content()
+        )
+        balance = page.locator("[data-selected-total]")
+        boxes.first.focus()
+        page.keyboard.press("Space")
+        assert boxes.first.evaluate(
+            "el => el.matches(':focus-visible') && parseFloat(getComputedStyle(el).outlineWidth)>=3"
+        )
+        boxes.nth(1).check()
+        expect(balance).to_have_text("520,000,000.06 ISK selected")
+        expect(page.locator("[data-page]")).to_have_js_property("indeterminate", True)
+        capture_page(page, "team-queue", theme, width, height)
+        boxes.last.scroll_into_view_if_needed()
+        expect(balance).to_be_in_viewport()
+        assert balance.evaluate("""el => {
+            const r = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(r.left + 5, r.top + 5));
+        }""")
+        assert page.evaluate("window.scrollY") == 0
+        page.get_by_role("link", name="Next page", exact=True).click()
+        expect(boxes).to_have_count(15)
+        expect(page.locator("[data-hidden-count]")).to_have_text("2 off this page")
+        boxes.first.check()
+        expect(balance).to_have_text("990,000,000.06 ISK selected")
+        page.locator("input[name=q]").fill("Mara Voss")
+        page.locator('select[name="sort"]').select_option(label="Highest ISK")
+        page.get_by_role("button", name="Apply", exact=True).click()
+        expect(boxes).to_have_count(13)
+        expect(page.locator("[data-hidden-count]")).to_have_text("3 off this page")
+        page.locator(".queue-breakdown summary").click()
+        capture_page(page, "team-breakdown", theme, width, height)
+        page.locator(".queue-breakdown a").filter(has_text="Devoter").click()
+        expect(boxes).to_have_count(2)
+        expect(page.locator('input[name="listing"]:checked')).to_have_value(str(rows[3].listing_id))
+        page.get_by_label("Select page").check()
+        expect(page.locator("[data-selected-count]")).to_have_text("5 orders · 9 units")
+        page.get_by_role("button", name="Review selected").click()
+        expect(boxes).to_have_count(5)
+        expect(page.locator(".team-queue input:checked")).to_have_count(5)
+        packed = page.locator("[data-selected-volume]")
+        expect(packed).to_have_text("75,060 m³ packed")
+        expect(page.locator('td[data-field="Packed volume"]').first).to_have_text("15,022.5 m³")
+        assert (
+            "Private buyer note" not in page.content() and "Hidden recipient" not in page.content()
+        )
+        boxes.nth(3).uncheck()
+        expect(balance).to_have_text("1,305,000,000.06 ISK selected")
+        expect(packed).to_have_text("55,045 m³ packed")
+        capture_page(page, "team-review", theme, width, height)
+        page.get_by_role("link", name="Back to queue").click()
+        expect(boxes).to_have_count(2)
+        expect(page.locator(".team-queue input:checked")).to_have_count(1)
+        expect(balance).to_have_text("1,305,000,000.06 ISK selected")
+        page.get_by_role("link", name="Reset", exact=True).click()
+        expect(boxes).to_have_count(50)
+        expect(page.locator(".team-queue input:checked")).to_have_count(3)
+        page.get_by_role("button", name="Review selected").click()
+        expect(boxes).to_have_count(4)
+        expect(page.locator("[data-selected-count]")).to_have_text("4 orders · 7 units")
+        expect(balance).to_have_text("1,305,000,000.06 ISK selected")
+        expect(packed).to_have_text("55,045 m³ packed")
+        dialogs = []
+
+        def accept(dialog):
+            dialogs.append(dialog.message)
+            dialog.accept()
+
+        page.on("dialog", accept)
+        page.get_by_role("button", name="Claim selected").click()
+        page.get_by_role("heading", name="My contracts").wait_for()
+        assert not dialogs
+        page.goto(url)
+        expect(balance).to_have_text("0 ISK selected")
+        boxes.first.check()
+        boxes.nth(2).check()
+        page.get_by_role("button", name="Review selected").click()
+        expect(packed).to_have_text("5,010 m³ known · 1 unknown")
+        boxes.first.uncheck()
+        expect(packed).to_have_text("Volume unknown")
+        page.get_by_role("button", name="Clear", exact=True).click()
+        expect(packed).to_have_text("0 m³ packed")
+        expect(page.get_by_role("button", name="Claim selected")).to_be_disabled()
+        page.get_by_role("link", name="Back to queue").click()
+        if width < 600:
+            page.get_by_role("button", name="Filters and sorting").click()
+        page.locator("select[name=per_page]").select_option(label="100")
+        page.get_by_role("button", name="Apply", exact=True).click()
+        expect(boxes).to_have_count(61)
+        page.get_by_label("Select page").check()
+        page.get_by_role("button", name="Clear", exact=True).click()
+        expect(page.get_by_role("button", name="Review selected")).to_be_disabled()
+        page.locator(".queue-listing summary").click()
+        find = page.get_by_role("searchbox", name="Find a listing")
+        find.fill("Kitsune")
+        page.get_by_role("checkbox", name="Kitsune").check()
+        find.fill("Legion")
+        page.get_by_role("checkbox", name="Legion").check()
+        find.fill("")
+        expect(page.locator("#listing-count")).to_have_text("2 listings selected")
+        capture_page(page, "team-listing-filter", theme, width, height)
+        expect(page.get_by_role("button", name="Claim all", exact=True)).to_be_disabled()
+        page.get_by_role("button", name="Apply filters", exact=True).click()
+        expect(page.get_by_role("button", name="Claim all", exact=True)).to_be_enabled()
+        expect(page.locator('input[name="listing"]:checked')).to_have_count(2)
+        expect(page.locator("#listing-count")).to_have_text("2 listings selected")
+        selected = [
+            o for o in rows[:-1] if o.listing_id in {rows[2].listing_id, rows[4].listing_id}
+        ]
+        expect(boxes).to_have_count(len(selected))
+        expect(page.locator(".queue-metrics > div strong")).to_have_text(
+            isk(sum(o.total for o in selected))
+        )
+        page.locator(".queue-listing summary").click()
+        page.get_by_role("button", name="Clear listings", exact=True).click()
+        expect(page.locator("#listing-count")).to_have_text("All listings")
+        page.keyboard.press("Escape")
+        page.locator("input[name=q]").fill("No matches anywhere")
+        page.get_by_role("button", name="Apply", exact=True).click()
+        expect(page.get_by_text("No matching team orders")).to_be_visible()
+        capture_page(page, "team-empty", theme, width, height)
+        assert not errors, errors
+        browser.close()
+    assert set(Order.objects.filter(seller=seller)) == {rows[i] for i in (0, 1, 3, 50, 65)}

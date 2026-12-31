@@ -269,7 +269,9 @@ def test_checkout_and_claim_privacy(
     client.force_login(seller)
     assert client.post(claim, {"revision": 1}).url == path("team", team.pk)
     assert client.get(url).status_code == 404
-    queue = client.get(path("team", team.pk))
+    available = client.get(path("team", team.pk))
+    assert b"Relay Pilot" not in available.content and b"Buyer Pilot" not in available.content
+    queue = client.get(path("team", team.pk), {"status": "pipeline"})
     assert b"Relay Pilot" in queue.content and b"Buyer Pilot" in queue.content
     assert b"Private Alt" not in queue.content and b"private delivery" not in queue.content
     assert not client.get(path("summary")).context["items"]

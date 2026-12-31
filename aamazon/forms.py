@@ -75,10 +75,11 @@ class ListingForm(TermsForm):
         required=False,
         max_length=10000,
         label="Description or fitting",
+        help_text="For packed volume, paste one unit’s EFT fit or Buy All list (item and quantity per line). Include the hull and cargo.",
         widget=forms.Textarea(
             attrs={
                 "rows": 6,
-                "placeholder": "Paste an EFT fit, list the included modules or describe your service.",
+                "placeholder": "Paste an EFT fit, a Buy All list or a description.",
             }
         ),
     )

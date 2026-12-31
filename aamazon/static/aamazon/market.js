@@ -15,24 +15,202 @@
             + (fraction ? "." + String(fraction).padStart(2, "0") : "");
     };
     const money = cents => priceText(cents, true) + " ISK";
+    const packedVolume = cm3 => {
+        const fraction = String(cm3 % 1000000n).padStart(6, "0").replace(/0+$/, "");
+        return (cm3 / 1000000n).toLocaleString("en-US") + (fraction ? "." + fraction : "") + " m³";
+    };
     const countLabel = (n, noun) => format(n, 0) + " " + noun + (n === 1 ? "" : "s");
-    const confirmClaims = event => {
-        const claims = event.target;
-        const all = event.submitter?.value === "all";
-        const selected = all ? [claims.elements.scope.selectedOptions[0]]
-            : [...market.querySelectorAll('input[form="claim-orders"][name="chosen"]:checked')];
-        if (!selected.length) {
-            window.alert("Select at least one order to claim.");
-            return false;
+    const queue = market.querySelector("#claim-orders");
+    if (queue) {
+        const filters = market.querySelector(".queue-filters");
+        if (filters) {
+            const formValues = () => new URLSearchParams(new FormData(filters)).toString();
+            const applied = formValues();
+            const pending = market.querySelector("[data-pending-filters]");
+            const claimAll = market.querySelector("#claim-all button");
+            const checkFilters = () => {
+                const changed = applied !== formValues();
+                pending.hidden = !changed;
+                if (claimAll) claimAll.disabled = changed;
+            };
+            filters.addEventListener("input", checkFilters);
+            filters.addEventListener("change", checkFilters);
+            window.addEventListener("pageshow", checkFilters);
+            const toggle = market.querySelector("[data-toggle-filters]");
+            const setFilters = open => {
+                filters.hidden = !open;
+                toggle.setAttribute("aria-expanded", String(open));
+            };
+            const narrow = window.matchMedia("(max-width: 720px)");
+            const layout = () => {
+                toggle.hidden = !narrow.matches;
+                setFilters(!narrow.matches || Boolean(location.search));
+            };
+            toggle.addEventListener("click", () => setFilters(filters.hidden));
+            narrow.addEventListener("change", layout);
+            layout();
+            const picker = filters.querySelector(".queue-listing details");
+            const search = picker.querySelector('input[type="search"]');
+            const listings = [...picker.querySelectorAll('input[name="listing"]')];
+            const summary = picker.querySelector("summary");
+            const updateListings = () => {
+                const names = listings.filter(box => box.checked).map(box => box.labels[0].textContent.trim());
+                summary.title = names.join(", ");
+                summary.querySelector("span").textContent = names.length > 1
+                    ? countLabel(names.length, "listing") + " selected" : names[0] || "All listings";
+            };
+            const searchListings = () => {
+                const term = search.value.trim().toLowerCase();
+                for (const box of listings) {
+                    box.labels[0].hidden = !box.labels[0].textContent.toLowerCase().includes(term);
+                }
+                picker.querySelector("[data-no-listings]").hidden = listings.some(box => !box.labels[0].hidden);
+            };
+            const closePicker = () => {
+                picker.open = false;
+                summary.focus();
+            };
+            search.hidden = picker.querySelector(".listing-actions").hidden = false;
+            search.addEventListener("input", searchListings);
+            picker.addEventListener("change", updateListings);
+            picker.addEventListener("toggle", () => {
+                if (!picker.open) {
+                    search.value = "";
+                    searchListings();
+                }
+            });
+            picker.addEventListener("keydown", event => {
+                if (event.key === "Escape" || (event.key === "Enter" && event.target === search)) {
+                    event.preventDefault();
+                    closePicker();
+                }
+            });
+            picker.querySelector("[data-clear-listings]").addEventListener("click", () => {
+                for (const box of listings) box.checked = false;
+                search.value = "";
+                searchListings();
+                updateListings();
+                checkFilters();
+            });
+            document.addEventListener("click", event => {
+                if (!picker.contains(event.target)) picker.open = false;
+            });
+            updateListings();
         }
-        let orders = 0, units = 0, total = 0n;
-        for (const {dataset} of selected) {
-            orders += Number(dataset.orders || 1);
-            units += Number(dataset.units);
-            total += centsOf(dataset.isk);
+        const review = queue.hasAttribute("data-review");
+        const amounts = new Map(Object.entries(JSON.parse(market.querySelector("#queue-amounts").textContent)));
+        const key = queue.dataset.selectionKey;
+        const boxes = [...market.querySelectorAll('input[form="claim-orders"][name="chosen"]')].filter(input => {
+            // An order may have appeared after the server calculated the queue totals.
+            input.disabled = !amounts.has(input.dataset.key);
+            return !input.disabled;
+        });
+        const visible = new Set(boxes.map(input => input.dataset.key));
+        const page = queue.querySelector("[data-page]");
+        const clear = queue.querySelector("[data-clear-selection]");
+        const notice = market.querySelector("[data-selection-notice]");
+        const warn = text => {
+            notice.textContent = text;
+            notice.hidden = false;
+        };
+        // Keep only order IDs and revisions in this tab, never player or delivery details.
+        const selected = new Set();
+        const update = () => {
+            let units = 0, total = 0n, volume = 0n, unknown = 0;
+            const offPage = [];
+            for (const id of selected) {
+                const [quantity, amount, cm3] = amounts.get(id);
+                units += quantity;
+                total += centsOf(amount);
+                if (review) {
+                    if (cm3 === null) unknown++;
+                    else volume += BigInt(cm3);
+                }
+                if (!visible.has(id)) offPage.push(id);
+            }
+            if (!review) queue.elements.off_page.value = offPage.join(" ");
+            const checked = selected.size - offPage.length;
+            page.checked = checked > 0 && checked === boxes.length;
+            page.indeterminate = checked > 0 && checked < boxes.length;
+            page.closest("label").hidden = !boxes.length;
+            clear.hidden = !selected.size;
+            queue.hidden = !boxes.length && !selected.size;
+            queue.querySelector('[type="submit"]').disabled = !selected.size;
+            queue.querySelector("[data-selected-count]").textContent =
+                countLabel(selected.size, "order") + " · " + countLabel(units, "unit");
+            queue.querySelector("[data-selected-total]").textContent = money(total) + " selected";
+            if (review) {
+                const known = packedVolume(volume);
+                let label = known + " packed";
+                if (unknown) {
+                    label = unknown === selected.size ? "Volume unknown"
+                        : known + " known · " + format(unknown, 0) + " unknown";
+                }
+                queue.querySelector("[data-selected-volume]").textContent = label;
+            } else {
+                queue.querySelector("[data-hidden-count]").textContent = offPage.length
+                    ? format(offPage.length, 0) + " off this page" : "";
+            }
+            try {
+                if (selected.size) sessionStorage.setItem(key, JSON.stringify([...selected]));
+                else sessionStorage.removeItem(key);
+            } catch {
+                warn("Tab storage is unavailable. Selections will only last on this page.");
+            }
+        };
+        const select = input => {
+            if (input.checked) selected.add(input.dataset.key);
+            else selected.delete(input.dataset.key);
+        };
+        for (const input of boxes) {
+            input.addEventListener("change", () => { select(input); update(); });
         }
-        const scope = all ? "All matching pages" : "Selected orders";
-        const question = `Claim ${countLabel(orders, "order")} · ${countLabel(units, "unit")}?\n${money(total)}\n\n${scope}`;
+        page.addEventListener("change", () => {
+            for (const input of boxes) {
+                input.checked = page.checked;
+                select(input);
+            }
+            update();
+        });
+        clear.addEventListener("click", () => {
+            selected.clear();
+            for (const input of boxes) input.checked = false;
+            update();
+        });
+        const restore = () => {
+            selected.clear();
+            let stored = [];
+            try {
+                stored = JSON.parse(sessionStorage.getItem(key) || "[]");
+            } catch { /* The current page still works without tab storage. */ }
+            if (!Array.isArray(stored)) stored = [];
+            for (const id of stored) {
+                if (amounts.has(id)) selected.add(id);
+            }
+            if (stored.length > selected.size && !review) {
+                warn("Orders that changed or are no longer available were removed from your selection.");
+            }
+            for (const input of boxes) input.checked = selected.has(input.dataset.key);
+            update();
+        };
+        if (review) {
+            // A review can span many pages. Submit one field even for thousands of checks.
+            queue.addEventListener("formdata", ({formData}) => {
+                formData.set("chosen_ids", formData.getAll("chosen").join(" "));
+                formData.delete("chosen");
+            });
+            boxes.forEach(select);
+            update();
+        } else {
+            restore();
+        }
+        window.addEventListener("pageshow", event => {
+            if (event.persisted) restore();
+        });
+    }
+    const confirmAllClaims = form => {
+        const {orders, units, isk} = form.elements.scope.dataset;
+        const question = `Claim ${countLabel(Number(orders), "order")} · ${countLabel(Number(units), "unit")}?\n${money(centsOf(isk))}\n\nAll matching pages, regardless of checkboxes`;
         return window.confirm(question);
     };
     const short = amount => {
@@ -268,8 +446,8 @@
             return;
         }
         const question = event.submitter?.dataset.confirm;
-        const proceed = event.target.id === "claim-orders"
-            ? confirmClaims(event) : !question || window.confirm(question);
+        const proceed = event.target.id === "claim-all"
+            ? confirmAllClaims(event.target) : !question || window.confirm(question);
         if (!proceed) {
             event.preventDefault();
             event.stopPropagation();

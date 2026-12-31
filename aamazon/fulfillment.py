@@ -23,6 +23,8 @@ def selection(user, team, purpose, data):
     action = data.get("action")
     if (purpose, action) in (("claim", "selected"), ("prepare", "prepare")):
         selected = set(data.getlist("chosen"))
+        if purpose == "claim":
+            selected.update(data.get("chosen_ids", "").split())
         if not selected.issubset({str(pk) for pk, _, _ in rows}):
             raise PermissionDenied
         if purpose == "prepare" and len(selected) < 2:
@@ -39,36 +41,6 @@ def selection(user, team, purpose, data):
     if not rows:
         raise ValidationError("Choose at least one order.")
     return {pk: revision for pk, revision, _ in rows}
-
-
-def claim_choices(user, team, items):
-    """Scope 'all' to every matching page as seen when the queue was displayed."""
-    candidates = items.filter(status=Status.OPEN, seller=None).exclude(buyer=user).order_by("pk")
-    rows = []
-    offers = {}
-    units = total = 0
-    for pk, rev, listing, title, quantity, price in candidates.values_list(
-        "pk", "revision", "listing_id", "title", "quantity", "unit_price"
-    ):
-        rows.append((pk, rev, listing))
-        units += quantity
-        total += price * quantity
-        if listing:
-            option = offers.setdefault(
-                listing, {"pk": listing, "title": title, "orders": 0, "units": 0, "total": 0}
-            )
-            option["orders"] += 1
-            option["units"] += quantity
-            option["total"] += price * quantity
-    if not rows:
-        return None
-    return {
-        "count": len(rows),
-        "units": units,
-        "total": total,
-        "offers": sorted(offers.values(), key=lambda row: row["title"].casefold()),
-        "snapshot": snapshot(user, team, "claim", rows),
-    }
 
 
 def delivery_key(order):

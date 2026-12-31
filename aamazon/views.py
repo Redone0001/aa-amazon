@@ -7,7 +7,7 @@ from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count, Exists, F, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -17,7 +17,18 @@ from django.views.decorators.http import require_http_methods, require_POST
 from esi.decorators import token_required
 from kombu.exceptions import OperationalError
 
-from . import cart, contracts, discord, fulfillment, orders, preferences, sales, schedules, teams
+from . import (
+    cart,
+    contracts,
+    discord,
+    fulfillment,
+    orders,
+    preferences,
+    queue,
+    sales,
+    schedules,
+    teams,
+)
 from .forms import ImportForm, ListingForm, PurchaseForm, TermsForm
 from .models import (
     CartLine,
@@ -531,38 +542,7 @@ def checkout(request, pk=None):
 @seller_only
 def team_queue(request, team_pk):
     team = get_object_or_404(teams.for_user(request.user), pk=team_pk)
-    # Identify the buyer by the AA main, never by the private contract recipient.
-    items = (
-        Order.objects.filter(team=team)
-        .annotate(
-            buyer_main=F("buyer__profile__main_character__character_name"),
-            buyer_corp=F("buyer__profile__main_character__corporation_name"),
-        )
-        .defer("recipient_name", "recipient_id", "note", "description")
-    )
-    unclaimed = items.filter(status=Status.OPEN, seller=None).exclude(buyer=request.user).count()
-    status = request.GET.get("status", "pipeline")
-    if status == "unclaimed":
-        items = items.filter(status=Status.OPEN, seller=None).exclude(buyer=request.user)
-    elif status in sales.GROUPS:
-        items = items.filter(status__in=sales.GROUPS[status])
-    elif status in Status.values:
-        items = items.filter(status=status)
-    listing = request.GET.get("listing", "")
-    if listing.isascii() and listing.isdigit() and len(listing) <= 18:
-        items = items.filter(listing_id=listing)
-    else:
-        listing = ""
-    query = request.GET.get("q", "").strip()[:120]
-    if query:
-        items = items.filter(
-            Q(title__icontains=query)
-            | Q(reference__icontains=query)
-            | Q(buyer_main__icontains=query)
-            | Q(buyer_corp__icontains=query)
-            | Q(seller_name__icontains=query)
-            | Q(location__icontains=query)
-        )
+    items, context = queue.queue_context(team, request.user, request.GET)
     return page(
         request,
         "team",
@@ -570,13 +550,24 @@ def team_queue(request, team_pk):
         "team",
         team=team,
         team_tab="queue",
-        claims=fulfillment.claim_choices(request.user, team, items),
-        items=paginate(request, items.order_by("due_at", "pk")),
-        statuses=Status.choices,
-        status=status,
-        q=query,
-        listing=listing,
-        unclaimed=unclaimed,
+        items=paginate(request, items, per_page=context["filters"]["per_page"]),
+        **context,
+    )
+
+
+@seller_only
+@not_while_impersonating
+@require_POST
+def review_claim(request, team_pk):
+    team = get_object_or_404(teams.for_user(request.user), pk=team_pk)
+    return page(
+        request,
+        "team_review",
+        "Review orders",
+        "team",
+        team=team,
+        team_tab="queue",
+        **queue.review(team, request.user, request.POST),
     )
 
 

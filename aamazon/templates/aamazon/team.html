@@ -1,97 +1,76 @@
 {% extends "aamazon/base.html" %}
-{% load aamazon tz l10n %}
+{% load aamazon l10n %}
 {% block market_content %}
-<div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-2">
-    <h3 class="h5 fw-bold m-0">Order queue</h3>
-    <a class="btn btn-outline-primary btn-sm" href="?status=unclaimed">{{ unclaimed }} to claim</a>
-</div>
-<p class="text-body-secondary small">The queue shows each buyer’s AA main and corporation. Claim an order to see the delivery character and notes.</p>
-<form method="get" class="market-filter mb-3" role="search">
-    {% if listing %}<input type="hidden" name="listing" value="{{ listing }}">{% endif %}
-    <div class="search-wrap"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-        <input aria-label="Search team orders" class="form-control" type="search" name="q" value="{{ q }}" placeholder="Item, buyer or corp" maxlength="120">
+<section class="queue" aria-label="Order queue">
+    <div class="d-flex align-items-center flex-wrap justify-content-between gap-1 mb-2">
+        <h3 class="h5 fw-bold m-0">Order queue</h3>
+        <span class="small text-body-secondary">Buyer shows the AA main and corporation. Claim to see delivery details.</span>
     </div>
-    <select name="status" class="form-select" aria-label="Team order status">
-        <option value="pipeline" {% if status == "pipeline" %}selected{% endif %}>In the pipeline</option>
-        <option value="unclaimed" {% if status == "unclaimed" %}selected{% endif %}>To claim</option>
-        <option value="" {% if not status %}selected{% endif %}>All orders</option>
-        {% for key, name in statuses %}{% if key != "quoted" and key != "requested" %}
-            <option value="{{ key }}" {% if status == key %}selected{% endif %}>{{ name }}</option>
-        {% endif %}{% endfor %}
-        <option value="closed" {% if status == "closed" %}selected{% endif %}>Withdrawn or declined</option>
-    </select>
-    <button class="btn btn-primary" type="submit">Search</button>
-    {% if q or listing or status != 'pipeline' %}<a class="btn btn-link text-reset" href="{{ request.path }}">Reset</a>{% endif %}
-</form>
-{% if listing %}<p class="small">Showing orders for listing #{{ listing }}.</p>{% endif %}
-{% if claims %}
-    <form method="post" action="{% url 'aamazon:bulk_claim' team.pk %}" id="claim-orders" class="claim-bar mb-3">
-        {% csrf_token %}
-        <input type="hidden" name="snapshot" value="{{ claims.snapshot }}">
-        <label for="claim-scope" class="fw-bold">Claim by listing</label>
-        <select id="claim-scope" class="form-select form-select-sm" name="scope">
-            <option value="all" data-orders="{{ claims.count|unlocalize }}" data-units="{{ claims.units|unlocalize }}" data-isk="{{ claims.total|contract_isk }}">All matching orders ({{ claims.count }})</option>
-            {% for offer in claims.offers %}
-                <option value="{{ offer.pk|unlocalize }}" data-orders="{{ offer.orders|unlocalize }}" data-units="{{ offer.units|unlocalize }}" data-isk="{{ offer.total|contract_isk }}">{{ offer.title }} · #{{ offer.pk }} · {{ offer.orders }} order{{ offer.orders|pluralize }} · {{ offer.units }} unit{{ offer.units|pluralize }}</option>
-            {% endfor %}
-        </select>
-        <button class="btn btn-sm btn-primary" type="submit" name="action" value="all">Claim all</button>
-        <button class="btn btn-sm btn-outline-primary" type="submit" name="action" value="selected">Claim selected</button>
-        <div class="small text-body-secondary">Claim all covers every matching page. Use the checkboxes for individual orders on this page.</div>
-    </form>
-{% endif %}
-{% if items %}
-    <div class="market-results">
-        <table class="table align-middle mb-0 team-queue" aria-label="Team order queue">
-            <thead><tr>
-                <th>Order</th><th>Buyer</th><th>Seeder</th><th>Due (UTC)</th><th class="text-end">Total</th>
-                <th><span class="visually-hidden">Actions</span></th>
-            </tr></thead>
-            <tbody>
-            {% for order in items %}
-                <tr>
-                    <td><div class="d-flex align-items-center gap-2">
-                        {% if order.needs_seeder and order.buyer_id != user.pk %}
-                            <input type="checkbox" class="form-check-input m-0 flex-shrink-0" name="chosen" form="claim-orders" value="{{ order.pk|unlocalize }}" data-units="{{ order.quantity|unlocalize }}" data-isk="{{ order.total|contract_isk }}" aria-label="Select {{ order.reference }}">
-                        {% endif %}
-                        <div>
-                        {% include "aamazon/product.html" with item=order %}
-                        <div class="small text-body-secondary mt-2"><i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i>{{ order.location }}</div>
-                    </div></div></td>
-                    <td data-field="Buyer"><div>
-                        {% if order.buyer_main %}
-                            {% include "aamazon/name.html" with name=order.buyer_main label="Copy buyer main" only %}
-                            <div class="small text-body-secondary">{{ order.buyer_corp|default:"Corporation unavailable" }}</div>
-                        {% else %}<span class="text-body-secondary">Main unavailable</span>{% endif %}
-                    </div></td>
-                    <td data-field="Seeder"><div>
-                        {% if order.needs_seeder %}<span class="order-state state-quoted">Unclaimed</span>
-                        {% else %}{{ order.seller_name|default:"—" }}<div class="mt-1">{% include "aamazon/status.html" %}</div>{% endif %}
-                    </div></td>
-                    <td data-field="Due (UTC)">{{ order.due_at|utc|date:"j M Y, H:i" }}</td>
-                    <td data-field="Total" class="money fw-bold text-end" title="{{ order.total|exact_isk }}">{{ order.total|isk }}</td>
-                    <td class="text-end">
-                        {% if order.buyer_id == user.pk or order.seller_id == user.pk %}
-                            <a class="btn btn-outline-primary btn-sm" href="{% url 'aamazon:order' order.pk %}">View</a>
-                        {% elif order.needs_seeder %}
-                            <form method="post" action="{% url 'aamazon:claim' team.pk order.pk %}">
-                                {% csrf_token %}
-                                <input type="hidden" name="revision" value="{{ order.revision|unlocalize }}">
-                                <button class="btn btn-sm btn-primary w-100" type="submit">Claim<span class="visually-hidden"> {{ order.reference }}</span></button>
-                            </form>
-                        {% endif %}
-                    </td>
-                </tr>
-            {% endfor %}
-            </tbody>
-        </table>
+    <div class="queue-metrics mb-3">
+        <a href="?status=unclaimed&amp;per_page={{ filters.per_page }}&amp;sort={{ filters.sort|urlencode }}" {% if filters.status == "unclaimed" %}aria-current="page"{% endif %}>
+            <span class="fw-bold"><span>{{ waiting.orders }} to claim</span> <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></span>
+            <strong title="{{ waiting.total|exact_isk }}">{{ waiting.total|isk }}</strong>
+            <span class="small text-body-secondary">{{ waiting.units }} unit{{ waiting.units|pluralize }} available to you</span>
+        </a>
+        <a href="?status=pipeline&amp;per_page={{ filters.per_page }}&amp;sort={{ filters.sort|urlencode }}" {% if filters.status == "pipeline" %}aria-current="page"{% endif %}>
+            <span class="fw-bold">Full pipeline <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></span>
+            <strong title="{{ pipeline.total|exact_isk }}">{{ pipeline.total|isk }}</strong>
+            <span class="small text-body-secondary">{{ pipeline.orders }} order{{ pipeline.orders|pluralize }} · {{ pipeline.units }} unit{{ pipeline.units|pluralize }}</span>
+        </a>
+        <div>
+            <span class="fw-bold">Matching filters</span>
+            <strong title="{{ matched.total|exact_isk }}">{{ matched.total|isk }}</strong>
+            <span class="small text-body-secondary">{{ matched.orders }} order{{ matched.orders|pluralize }} · {{ matched.units }} unit{{ matched.units|pluralize }} across all pages</span>
+        </div>
     </div>
-    {% include "aamazon/pagination.html" %}
-{% else %}
-    <div class="empty-state">
-        <i class="fa-solid fa-inbox fs-2 mb-3" aria-hidden="true"></i>
-        <h3 class="h5">{% if status == "unclaimed" %}No orders waiting for a seeder{% else %}No matching team orders{% endif %}</h3>
-        <a class="text-reset" href="{% url 'aamazon:team_listings' team.pk %}">Manage shared listings</a>
+    <button class="btn btn-sm btn-outline-primary w-100" type="button" aria-controls="queue-filters" aria-expanded="true" data-toggle-filters hidden>
+        <i class="fa-solid fa-filter me-2" aria-hidden="true"></i>Filters and sorting
+    </button>
+    {% include "aamazon/team_filters.html" %}
+    <p class="small mt-2 mb-0" role="status" data-pending-filters hidden>Apply your filter changes to update the results and totals.</p>
+    <div class="queue-tools">
+        {% if breakdown %}
+            <details class="queue-breakdown">
+                <summary>By listing ({{ breakdown|length }})</summary>
+                <div>
+                    {% for row in breakdown %}
+                        {% if row.pk %}<a href="{% querystring listing=row.pk page=None %}">{% else %}<div>{% endif %}
+                            <span class="fw-bold">{{ row.title }} {% if row.pk %}<small class="text-body-secondary">#{{ row.pk }}</small>{% endif %}</span>
+                            <span>{{ row.orders }} order{{ row.orders|pluralize }}</span>
+                            <span>{{ row.units }} unit{{ row.units|pluralize }}</span>
+                            <strong>{{ row.total|exact_isk }}</strong>
+                        {% if row.pk %}</a>{% else %}</div>{% endif %}
+                    {% endfor %}
+                </div>
+            </details>
+        {% endif %}
+        {% if items.has_other_pages %}
+            <nav class="queue-pager small" aria-label="Queue pages">
+                {% if items.has_previous %}<a href="{% querystring page=items.previous_page_number %}" aria-label="Previous page"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></a>{% endif %}
+                Page {{ items.number }} of {{ items.paginator.num_pages }}
+                {% if items.has_next %}<a href="{% querystring page=items.next_page_number %}" aria-label="Next page"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></a>{% endif %}
+            </nav>
+        {% endif %}
+        {% if claims %}
+            <form method="post" id="claim-all" action="{% url 'aamazon:bulk_claim' team.pk %}">
+                {% csrf_token %}
+                <input type="hidden" name="snapshot" value="{{ claims.snapshot }}">
+                <input type="hidden" name="scope" value="all" data-orders="{{ claims.count|unlocalize }}" data-units="{{ claims.units|unlocalize }}" data-isk="{{ claims.total|contract_isk }}">
+                <span class="small text-body-secondary">All pages · {{ claims.count }} to claim · <span class="text-nowrap">{{ claims.total|isk }}</span></span>
+                <button class="btn btn-sm btn-outline-primary" type="submit" name="action" value="all">Claim all</button>
+            </form>
+        {% endif %}
     </div>
-{% endif %}
+    {% include "aamazon/team_selection.html" %}
+    {% if items %}
+        {% include "aamazon/team_rows.html" %}
+        {% include "aamazon/pagination.html" %}
+    {% else %}
+        <div class="empty-state">
+            <i class="fa-solid fa-inbox fs-2 mb-3" aria-hidden="true"></i>
+            <h4 class="h5">{% if filters.status == "unclaimed" and not waiting.orders %}No orders waiting for you to claim{% else %}No matching team orders{% endif %}</h4>
+            <a class="text-reset" href="{{ request.path }}?status=pipeline">View full pipeline</a>
+        </div>
+    {% endif %}
+</section>
 {% endblock %}

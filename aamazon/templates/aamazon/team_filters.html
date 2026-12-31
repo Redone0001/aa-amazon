@@ -1,0 +1,67 @@
+{% load l10n %}
+<form method="get" id="queue-filters" class="queue-filters" role="search" aria-label="Filter team orders">
+    <label class="queue-search">Search
+        <input aria-label="Search team orders" class="form-control form-control-sm" type="search" name="q" value="{{ filters.q }}" placeholder="Item, ID, pilot, corp" maxlength="120">
+    </label>
+    <label>Status
+        <select name="status" class="form-select form-select-sm" aria-label="Team order status">
+            <option value="unclaimed" {% if filters.status == "unclaimed" %}selected{% endif %}>To claim</option>
+            <option value="pipeline" {% if filters.status == "pipeline" %}selected{% endif %}>Full pipeline</option>
+            <option value="" {% if not filters.status %}selected{% endif %}>All orders</option>
+            {% for key, name in statuses %}{% if key != "quoted" and key != "requested" %}
+                <option value="{{ key }}" {% if filters.status == key %}selected{% endif %}>{{ name }}</option>
+            {% endif %}{% endfor %}
+            <option value="closed" {% if filters.status == "closed" %}selected{% endif %}>Withdrawn or declined</option>
+        </select>
+    </label>
+    <div class="queue-listing">
+        <span id="listing-label">Listings</span>
+        <details>
+            <summary class="form-select form-select-sm" aria-labelledby="listing-label listing-count">
+                <span id="listing-count">{% if filters.listings %}{{ filters.listings|length }} selected{% else %}All listings{% endif %}</span>
+            </summary>
+            <div class="listing-picker" role="group" aria-labelledby="listing-label">
+                <input type="search" class="form-control form-control-sm" aria-label="Find a listing" placeholder="Find a listing" autocomplete="off" hidden>
+                <div class="listing-options">
+                    {% for row in options.listings %}
+                        <label>
+                            <input class="form-check-input m-0" type="checkbox" name="listing" value="{{ row.listing_id|unlocalize }}" {% if row.listing_id in filters.listings %}checked{% endif %}>
+                            <span>{{ row.title }} · #{{ row.listing_id }}</span>
+                        </label>
+                    {% endfor %}
+                    <p class="small m-1" data-no-listings {% if options.listings %}hidden{% endif %}>No matching listings</p>
+                </div>
+                <div class="listing-actions" hidden>
+                    <button class="btn btn-sm btn-outline-secondary" type="button" data-clear-listings>Clear listings</button>
+                    <button class="btn btn-sm btn-primary" type="submit">Apply filters</button>
+                </div>
+            </div>
+        </details>
+    </div>
+    <label>Deadline
+        <select name="deadline" class="form-select form-select-sm">
+            <option value="">Any deadline</option>
+            {% for key, name in options.deadlines.items %}<option value="{{ key }}" {% if filters.deadline == key %}selected{% endif %}>{{ name }}</option>{% endfor %}
+        </select>
+    </label>
+    <label>Sort by
+        <select name="sort" class="form-select form-select-sm">
+            {% for key, option in options.sorts.items %}<option value="{{ key }}" {% if filters.sort == key %}selected{% endif %}>{{ option.0 }}</option>{% endfor %}
+        </select>
+    </label>
+    <label>Location
+        <select name="location" class="form-select form-select-sm">
+            <option value="">All locations</option>
+            {% for name in options.locations %}{% if name %}<option {% if filters.location == name %}selected{% endif %}>{{ name }}</option>{% endif %}{% endfor %}
+        </select>
+    </label>
+    <label>Per page
+        <select name="per_page" class="form-select form-select-sm">
+            {% for size in options.page_sizes %}<option {% if filters.per_page == size %}selected{% endif %}>{{ size }}</option>{% endfor %}
+        </select>
+    </label>
+    <div class="queue-actions">
+        <button class="btn btn-sm btn-primary" type="submit">Apply</button>
+        <a class="btn btn-sm btn-outline-secondary" href="{{ request.path }}">Reset</a>
+    </div>
+</form>

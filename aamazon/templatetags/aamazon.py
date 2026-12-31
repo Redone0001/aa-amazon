@@ -23,6 +23,13 @@ def exact_isk(value):
 
 
 @register.filter
+def m3(value):
+    if value is None:
+        return "Unknown"
+    return f"{value:,.6f}".rstrip("0").rstrip(".") + " m³"
+
+
+@register.filter
 def contract_isk(value):
     """Unlocalized decimal text for the price field in EVE."""
     return f"{value:.2f}".removesuffix(".00")

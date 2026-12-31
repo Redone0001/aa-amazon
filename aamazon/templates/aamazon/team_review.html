@@ -1,0 +1,22 @@
+{% extends "aamazon/base.html" %}
+{% block market_content %}
+<section class="queue queue-review" aria-label="Review selected orders">
+    <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-2">
+        <h3 class="h5 fw-bold m-0">Review selected orders</h3>
+        <a class="btn btn-sm btn-outline-primary" href="{% url 'aamazon:team' team.pk %}{% querystring %}">Back to queue</a>
+    </div>
+    {% if removed %}<p role="status">{{ removed }} order{{ removed|pluralize }} changed or became unavailable and {{ removed|pluralize:"was,were" }} removed from your selection.</p>{% endif %}
+    {% if items %}
+        <p class="small text-body-secondary mb-2">Volume includes packaged hulls, modules and cargo. <strong>Claim selected</strong> immediately claims the checked orders.</p>
+        {% if unknown_volume %}<p class="small mb-2">Some items could not be matched to EVE data. Only orders with a known volume count toward the m³ total.</p>{% endif %}
+    {% endif %}
+    {% include "aamazon/team_selection.html" %}
+    {% if items %}
+        {% include "aamazon/team_rows.html" %}
+    {% else %}
+        <div class="empty-state"><h4 class="h5">No selected orders available</h4>
+            <a class="text-reset" href="{% url 'aamazon:team' team.pk %}{% querystring %}">Select orders in the queue</a>
+        </div>
+    {% endif %}
+</section>
+{% endblock %}

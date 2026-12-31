@@ -1,0 +1,25 @@
+{% load l10n %}
+{{ claim_index|json_script:"queue-amounts" }}
+<form method="post" id="claim-orders" class="claim-bar" data-selection-key="aamazon:queue:{{ user.pk|unlocalize }}:{{ team.pk|unlocalize }}"
+      {% if review %}action="{% url 'aamazon:bulk_claim' team.pk %}" data-review{% else %}action="{% url 'aamazon:review_claim' team.pk %}{% querystring %}"{% endif %}>
+    {% csrf_token %}
+    {% if review %}
+        <input type="hidden" name="snapshot" value="{{ snapshot }}">
+    {% else %}
+        <input type="hidden" name="off_page">
+    {% endif %}
+    <label class="queue-page" hidden><input type="checkbox" class="form-check-input m-0" data-page> {% if review %}Select all{% else %}Select page{% endif %}</label>
+    <div class="queue-balance" role="status" aria-atomic="true">
+        <strong data-selected-total>Selected orders</strong>
+        <span class="small" data-selected-count></span>
+        {% if review %}<strong data-selected-volume></strong>{% else %}<span class="small" data-hidden-count></span>{% endif %}
+    </div>
+    <button class="btn btn-sm btn-outline-secondary" type="button" data-clear-selection hidden>Clear</button>
+    {% if review %}
+        <button class="btn btn-sm btn-primary" type="submit" name="action" value="selected">Claim selected</button>
+    {% else %}
+        <button class="btn btn-sm btn-primary" type="submit" name="action" value="review">Review selected</button>
+    {% endif %}
+</form>
+<p class="small mb-2" role="status" data-selection-notice hidden></p>
+<noscript><p>Only orders checked on this page will be included. Enable JavaScript to keep selections across pages and see live totals.</p></noscript>

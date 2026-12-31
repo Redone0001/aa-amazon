@@ -6,20 +6,20 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Version 0.13.0 lets seeders [choose which orders go into a combined contract](#combined-contracts). If four of five orders are ready, uncheck the fifth. It stays claimed for later.
+Version 0.14.0 adds a [team order queue](#team-seeding) with multiple listing filters, a breakdown by listing and running ISK and unit totals. Select orders across pages and review packed volume before claiming them together.
 
-**Upgrading from 0.12.0** requires installing the package, collecting static files and reloading AA’s web processes. There is no database migration. Refresh any open **My contracts** pages before preparing a contract.
+**Upgrading from 0.12.0 or 0.13.0** requires installing the package, collecting static files and reloading AA’s web processes. There is no database migration. Refresh any open team pages before claiming orders or preparing contracts. Packed volume uses the site's optional `eve_sde` item data.
 
 **Upgrading from 0.11.0** requires migration `0010_cart_and_discord_recipients`. Back up your database, install the package, run `python manage.py migrate aamazon`, collect static files and reload AA's web processes and workers. Existing orders and Discord registrations keep their settings.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.13.0-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.14.0-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.13.0) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.14.0) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.13.0/aa_amazon-0.13.0-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.14.0/aa_amazon-0.14.0-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -91,13 +91,26 @@ Select **Seeder view** to bring back management controls. This choice lasts for 
 
 **Delivery.** Checkout reserves stock once and starts the delivery and withdrawal clocks. Eligible team members get an invitation through their selected AA and Discord channels. The **Order queue** shows the item, quantity, total, location, reference and deadline alongside the buyer’s current AA main and corporation. Search by main or corporation, or copy the main’s name. If the main is missing, the queue shows “Main unavailable”. The selected delivery character and buyer notes stay private until claim. Select **Claim** before sending anything. Only the first successful claimant receives the delivery details and uses their own character or corporation contract sources. The buyer can see which seeder took the order.
 
-**Bulk claims.** In **Order queue**, select a listing such as DPS Svipul, then **Claim all**. With **All matching orders** selected, this covers every unassigned order matching the current search and filters across all pages. Select checkboxes and **Claim selected** for a smaller set on one page. Both buttons ask for confirmation with the order count, unit count and exact total ISK. Your own purchases are excluded. If another seeder claims one of the selected orders first, review the refreshed queue and try again. New orders arriving after the page loaded stay in the queue.
+**Order queue.** The queue opens on **To claim** with 50 orders per page. Choose 20 or 100 under **Per page**. **To claim** shows the orders you can take, excluding your purchases. **Full pipeline** includes assigned orders and sent contracts. Choose either total to return to that view. **Matching filters** covers the whole filtered result across all pages. All three show compact M/B ISK amounts with exact prices on hover.
+
+**Filtering.** Open **Listings**, search and check as many listings as you like, then **Apply filters**. Combine the selection with location, status and deadline. **Search** finds listing titles, order references, buyers’ mains, corporations, locations and seeders. Switch to **Full pipeline** to find assigned orders by seeder. Sort by deadline, ISK, quantity, listing or buyer. Expand **By listing** to compare matching order counts, units and exact ISK. Select a row to narrow results to one listing. On phones, open **Filters and sorting** to see the controls.
+
+**Bulk claims.** Choose the action that matches how you picked the orders.
+
+- **Review selected** includes checked orders from other pages and filters. **Select page** toggles the eligible rows on this page. **Clear** removes the whole selection. The running total shows ISK, orders, units and how many selected orders are off the page. Review also shows packed m³ per order and updates the total as you uncheck rows. **Claim selected** claims the checked orders immediately. The browser remembers order IDs and revisions per team and user in this tab. Without tab storage, selections last only on the current page.
+- **Claim all** covers every eligible order matching the applied filters on every page, regardless of checkboxes. Apply any pending filter changes first. Check the order count, unit count and exact ISK in the confirmation dialog.
+
+Selecting an order does not reserve it. AA removes changed or unavailable orders when you review. If a selected order changes before you claim, the entire claim stops so you can review again. New orders arriving after the page loaded stay in the queue.
+
+**Packed volume.** Paste one unit’s complete EFT fit or Buy All list into **Description or fitting**. Use English item names, one per line. Include the packaged hull once (the EFT header already supplies it), modules, drones, ammo and other cargo. For Buy All, use an item name and quantity separated by a tab or space, such as `EMP S 1000`. Keep commentary out of the item list. Review reads the description saved at checkout, so later listing edits leave existing orders unchanged. It multiplies the listed contents by the order quantity. Services use 0 m³.
+
+Volume estimates use the optional local EVE static data from `django-eveonline-sde` (`eve_sde`, tested with 2.0.0). If the data is unavailable, the fit lacks a hull or an item cannot be matched, the entire order shows **Unknown**. The m³ subtotal covers known orders only. All selected orders still count toward ISK, units and claims. Volume lookup runs only during review and makes no external requests.
 
 **Handoffs.** Use **Return to team** only if you have not sent a contract or handed over the goods. The button disappears after AA detects a contract or you request direct trade confirmation. The handoff keeps the reservation and original deadlines. **Decline** closes the order and restores reserved stock. Removing a member from the AA group ends their shared catalogue and queue access. Already assigned orders stay with their individual seller, so hand off any unsent orders before removing a seeder. Listings with no eligible seeders are hidden from buyers.
 
 **Team summary** counts the team's assigned and unclaimed orders once per listing. Select a count to see the corresponding queue entries. **My orders** and the personal **Summary** continue to show your own transactions.
 
-[New team listing](docs/screenshots/darkly/team-new.png) · [Shared listings](docs/screenshots/darkly/team-listings.png) · [Buyer view](docs/screenshots/darkly/team-order.png) · [Team queue](docs/screenshots/darkly/team-queue.png) · [Phone queue](docs/screenshots/team-queue-mobile.png)
+[New team listing](docs/screenshots/darkly/team-new.png) · [Shared listings](docs/screenshots/darkly/team-listings.png) · [Buyer view](docs/screenshots/darkly/team-order.png) · [Team queue](docs/screenshots/darkly/team-queue.png) · [Phone queue](docs/screenshots/team-queue-mobile.png) · [Listing filters](docs/screenshots/darkly/team-listing-filter.png) · [Breakdown](docs/screenshots/darkly/team-breakdown.png) · [Review selection](docs/screenshots/darkly/team-review.png)
 
 ### Combined contracts
 
