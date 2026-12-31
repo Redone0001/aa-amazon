@@ -6,18 +6,20 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Version 0.12.0 adds a [shopping cart](#shopping-cart), exact ISK and quantity totals before bulk claims, and [Discord DM fallbacks](#discord-dm-fallbacks) for unregistered server owners.
+Version 0.13.0 lets seeders [choose which orders go into a combined contract](#combined-contracts). If four of five orders are ready, uncheck the fifth. It stays claimed for later.
+
+**Upgrading from 0.12.0** requires installing the package, collecting static files and reloading AA’s web processes. There is no database migration. Refresh any open **My contracts** pages before preparing a contract.
 
 **Upgrading from 0.11.0** requires migration `0010_cart_and_discord_recipients`. Back up your database, install the package, run `python manage.py migrate aamazon`, collect static files and reload AA's web processes and workers. Existing orders and Discord registrations keep their settings.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.12.0-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.13.0-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.12.0) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.13.0) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.12.0/aa_amazon-0.12.0-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.13.0/aa_amazon-0.13.0-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -100,12 +102,12 @@ Select **Seeder view** to bring back management controls. This choice lasts for 
 ### Combined contracts
 
 1. Open **Team seeding → My contracts**. AAmazon groups your claimed goods by buyer, receiving character and delivery location within the selected team. Services, orders awaiting direct trade confirmation and contracts already detected by ESI stay separate.
-2. Check the item quantities, notes and order references. Use **Send separately** for individual contracts. Before combining, check EVE for any contracts you already sent that AA may still be syncing.
-3. Choose **Prepare combined contract** to fix the group and receive a short `AG-` title. Copy the recipient, exact ISK amount and title into one private item exchange in EVE. **Copy all order IDs** gives the individual references for your records. Later claims cannot change a prepared contract.
+2. Check EVE for contracts you already sent that AA may still be syncing. All orders in each suggested group start checked. Uncheck any that aren’t ready. The order count, unit count, earliest due time, ISK total and **Copy selected order IDs** update with your selection. Each checkbox covers one whole order.
+3. With at least two orders checked, choose **Prepare combined contract**. Copy the recipient, exact ISK amount and new `AG-` title into a private item exchange in EVE. For one order, use **Send separately** with its original `AA-` title. Unchecked orders stay in **My contracts** with their stock reserved and deadlines unchanged. Later claims cannot change a prepared contract.
 4. Use **Split into separate orders** only before issuing the contract. Splitting retires the combined title. ESI matches a prepared group by its title, exact combined price, issuer, recipient and issue time. It tracks all included orders together. Buyers can also confirm the entire delivery manually.
 5. If ESI sees an outstanding contract expire or fail, its orders reopen with their original deadlines. Prepare a fresh title before sending again. Preparing a group does not extend the withdrawal lock. If the buyer withdraws an eligible order, the group is dissolved and only that order’s stock is restored.
 
-[Suggested delivery](docs/screenshots/darkly/combine.png) · [Prepared contract](docs/screenshots/darkly/prepared.png) · [Phone contract](docs/screenshots/darkly/prepared-mobile.png)
+[Suggested delivery](docs/screenshots/darkly/combine.png) · [Four of five orders](docs/screenshots/darkly/select-orders.png) · [Phone selection](docs/screenshots/darkly/select-orders-mobile.png) · [Prepared contract](docs/screenshots/darkly/prepared.png) · [Phone contract](docs/screenshots/darkly/prepared-mobile.png)
 
 
 ### Notification preferences

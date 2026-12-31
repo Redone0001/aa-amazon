@@ -18,6 +18,7 @@ const screens = [
     ["team-order", "Order from a team", "The buyer’s stock is reserved while the team chooses who will deliver."],
     ["team-queue", "Team queue", "Review counts, units and exact ISK before claiming selected orders or all matching orders across pages."],
     ["combine", "My contracts", "Check grouped items, quantities and notes. Prepare a single contract or send orders separately."],
+    ["select-orders", "Choose ready orders", "Prepare four orders for the same pilot now. The unchecked order stays claimed for later."],
     ["prepared", "Combined contract", "Copy one title, exact amount and recipient into a private item exchange in EVE."],
     ["sources", "Contract sync", "Authorize character or corporation contracts and check the status of each source."],
     ["delivery", "Seller delivery", "Copy the order reference for a private contract or request direct trade confirmation."],

@@ -1,6 +1,7 @@
 """Run explicitly with pytest tests/review.py. Uses an isolated AA test site and demo pilots."""
 
 import os
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlparse
@@ -16,6 +17,7 @@ from aamazon import contracts, orders
 from aamazon.models import Listing, MarketSettings, SeedingTeam, order_reference
 
 from .helpers import add_character, contract_for, path, pilot, token_for
+from .test_fulfillment import offer, sale
 
 SCREENSHOTS = Path("docs/screenshots")
 MOBILE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
@@ -143,6 +145,166 @@ def route_assets(route, origin, logo):
     return route.abort()
 
 
+def capture_page(page, name, theme, width, height):
+    mobile = width < 600
+    screenshots = SCREENSHOTS / "darkly" if theme == "darkly" else SCREENSHOTS
+    screenshots.mkdir(exist_ok=True, parents=True)
+    page.wait_for_load_state("load")
+    page.evaluate("document.fonts.ready")
+    assert page.locator("html").get_attribute("data-theme") == theme
+    assert (
+        page.evaluate(
+            "getComputedStyle(document.documentElement).getPropertyValue('--bs-primary').trim()"
+        )
+        == {"flatly": "#2c3e50", "darkly": "#375a7f"}[theme]
+    )
+    assert page.evaluate("document.fonts.check('900 16px \"Font Awesome 6 Free\"')")
+    low_contrast = page.evaluate("""
+        () => {
+            function luminance(rgb) {
+                const [r,g,b] = rgb.match(/\\d+/g).slice(0,3).map(n => n/255)
+                    .map(c => c <= .04045 ? c/12.92 : ((c+.055)/1.055)**2.4);
+                return r*.2126 + g*.7152 + b*.0722;
+            }
+            const targets = '.market-results th, .market-results td, .market-results td .text-body-secondary, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary, .notice-panel a, .delete-link, .delete-panel .btn-danger, .order-switch a, .cart-layout :is(h3, dt, dd, output, label, .small, input, select, summary, .btn, strong), .cart-summary [data-count], .buy-actions .btn, .market-nav .badge, .claim-bar :is(label, select, button, .small), .delivery-card :is(h4, strong, label, .small, a, .btn, [data-total], .delivery-item > span, .form-check-input)';
+            return [...document.querySelectorAll(targets)].filter(el => {
+                if (!el.getClientRects().length) return false;
+                const style = getComputedStyle(el);
+                const checkbox = el.matches('.form-check-input');
+                let parent = checkbox ? el.parentElement : el;
+                while (parent && getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)') {
+                    parent = parent.parentElement;
+                }
+                const bg = luminance(getComputedStyle(parent).backgroundColor);
+                const fg = luminance(checkbox ? style.borderTopColor : style.color);
+                if (checkbox && (!parseFloat(style.borderTopWidth) ||
+                    (el.checked && 1.05 / (luminance(style.backgroundColor) + .05) < 3))) return true;
+                return (Math.max(bg,fg)+.05)/(Math.min(bg,fg)+.05) < (checkbox ? 3 : 4.5);
+            }).map(el => el.className || el.tagName);
+        }
+    """)
+    assert not low_contrast, (name, low_contrast)
+    if name in ("market", "orders", "history", "team-queue", "desk") and width < 1100:
+        # Check that table column sizing did not carry over to stacked rows.
+        cell = page.locator(".market-results tbody td:first-child").first
+        assert cell.evaluate("el => el.clientWidth > el.parentElement.clientWidth * 0.8")
+    assert not page.evaluate(
+        """() => [...document.querySelectorAll('body,main,.nav-padding,.aamazon,.market-results,.market-panel,.notice-panel')].filter(e => e.clientWidth > 0 && e.scrollWidth > e.clientWidth+1).map(e => e.className)"""
+    ), name
+    if width != 1024:
+        # AA scrolls the content column independently. Capture all fields in long forms.
+        page.evaluate("""() => {
+            document.activeElement.blur();
+            document.querySelectorAll('textarea,.nav-padding').forEach(el => el.scrollTop = 0);
+        }""")
+        if not mobile or name != "market":
+            content = page.locator(".aamazon").evaluate("el => el.offsetHeight")
+            page.set_viewport_size({"width": width, "height": max(height, content + 105)})
+        page.screenshot(path=screenshots / f"{name}{'-mobile' if mobile else ''}.png")
+        page.set_viewport_size({"width": width, "height": height})
+
+
+@pytest.mark.parametrize("theme", ["flatly", "darkly"])
+@pytest.mark.parametrize(("width", "height"), [(1440, 940), (390, 844), (1024, 840)])
+def test_ready_orders(live_server, settings, team, seller, buyer, seeder, theme, width, height):
+    settings.DEFAULT_THEME = f"allianceauth.theme.{theme}.auth_hooks.{theme.title()}ThemeHook"
+    location = "X-7OMU · Fleet staging"
+    recipient = add_character(buyer, "Iris Vale", 90000200)
+    delayed = sale(
+        seller, buyer, offer(team, "Devoter · Heavy tackle", location, 315000000), recipient
+    )
+    ready = []
+    for title, price, units in [
+        ("Svipul · DPS", "95000000.02", 3),
+        ("Scimitar · Logistics", "235000000", 1),
+        ("Kitsune · ECM", "45000000", 2),
+        ("Legion · Fleet tackle", "530000000", 1),
+    ]:
+        item = offer(team, title, location, Decimal(price))
+        item.delivery_hours = 24
+        item.save()
+        ready.append(sale(seller, buyer, item, recipient, units))
+    alt = add_character(buyer, "Long Distance Courier Pilot", 90000201)
+    other = offer(
+        team,
+        "Svipul · Fleet reserve with alternate tackle, spare ammunition and a mobile depot for refitting",
+        location,
+    )
+    other.delivery_hours = 48
+    other.save()
+    for _ in range(2):
+        sale(seller, buyer, other, alt)
+    logo = [finders.find(f"allianceauth/icons/favicon-{px}x{px}.png") for px in (96, 32)]
+    empty, restricted, key = session(seeder), session(buyer), session(seller)
+    url = live_server.url + path("deliveries", team.pk)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        page = browser.new_page(
+            viewport={"width": width, "height": height}, user_agent=MOBILE if width < 600 else None
+        )
+        page.set_default_timeout(6000)
+        page.route("**/*", lambda route: route_assets(route, live_server.url, logo))
+        page.add_init_script("""Object.defineProperty(navigator, 'clipboard', {value: {
+            writeText: async value => { window.copied = value; }
+        }})""")
+        for token, status in [(empty, 200), (restricted, 403), (key, 200)]:
+            page.context.add_cookies(
+                [{"name": "sessionid", "value": token, "url": live_server.url}]
+            )
+            assert page.goto(url).status == status
+            if token == empty:
+                expect(page.get_by_text("No contracts to prepare")).to_be_visible()
+            if token != key:
+                expect(page.locator(".delivery-item")).to_have_count(0)
+        cards = page.locator(".delivery-card")
+        expect(cards).to_have_count(2)
+        card = cards.first
+        boxes = card.get_by_role("checkbox", name="Include AA-")
+        expect(boxes).to_have_count(5)
+        expect(card.locator("[data-total]")).to_have_text("1,455,000,000.06 ISK")
+        boxes.first.focus()
+        page.keyboard.press("Space")
+        assert boxes.first.evaluate(
+            "el => el.matches(':focus-visible') && parseFloat(getComputedStyle(el).outlineWidth)>=3"
+        )
+        expect(card.locator("[data-count]")).to_have_text("4 of 5 orders selected · 7 units")
+        expect(card.locator("[data-total]")).to_have_text("1,140,000,000.06 ISK")
+        expect(card.locator("[data-earliest] span")).to_have_text(
+            boxes.nth(1).get_attribute("data-due")
+        )
+        expect(card.locator(".for-later:visible")).to_have_count(1)
+        expect(cards.last.locator("[data-count]")).to_have_text("2 of 2 orders selected · 2 units")
+        capture_page(page, "select-orders", theme, width, height)
+        card.get_by_role("button", name="Copy combined total").click()
+        assert page.evaluate("window.copied") == "1140000000.06"
+        card.get_by_role("button", name="Copy selected order IDs").click()
+        assert page.evaluate("window.copied") == " ".join(o.reference for o in ready)
+        for n in range(1, 4):
+            boxes.nth(n).uncheck()
+        single = card.get_by_role("link", name=f"Send {ready[-1].reference} separately")
+        expect(single).to_have_attribute("href", live_server.url + path("order", ready[-1].pk))
+        expect(card.locator("[data-total]")).to_have_text("530,000,000 ISK")
+        boxes.last.uncheck()
+        expect(single).to_be_hidden()
+        expect(card.locator("[data-earliest]")).to_be_hidden()
+        expect(card.get_by_role("button", name="Copy selected order IDs")).to_be_disabled()
+        expect(card.get_by_role("button", name="Copy combined total")).to_be_disabled()
+        submit = card.get_by_role("button", name="Prepare combined contract")
+        expect(submit).to_be_disabled()
+        for n in range(1, 5):
+            card.locator("label").nth(n).click()
+        submit.click()
+        prepared = cards.filter(has_text="Prepared")
+        expect(prepared.locator(".delivery-item")).to_have_count(4)
+        expect(prepared.get_by_role("button", name="Copy exact total")).to_have_attribute(
+            "data-copy", "1140000000.06"
+        )
+        expect(prepared.get_by_role("checkbox")).to_have_count(0)
+        expect(cards.filter(has_text=delayed.reference)).to_contain_text("Single order")
+        expect(cards.last.locator("[data-count]")).to_have_text("2 of 2 orders selected · 2 units")
+        browser.close()
+
+
 @pytest.mark.parametrize("theme", ["flatly", "darkly"])
 @pytest.mark.parametrize("width", [1440, 390])
 def test_listing_scroll(live_server, settings, team, seeder, buyer, theme, width):
@@ -199,7 +361,6 @@ def test_listing_scroll(live_server, settings, team, seeder, buyer, theme, width
 @pytest.mark.parametrize(("width", "height"), [(1440, 940), (390, 844), (1024, 840)])
 def test_market_theme(live_server, settings, theme, width, height):
     settings.DEFAULT_THEME = f"allianceauth.theme.{theme}.auth_hooks.{theme.title()}ThemeHook"
-    screenshots = SCREENSHOTS / "darkly" if theme == "darkly" else SCREENSHOTS
     main, seller, listing, open_request, request, sent = demo()
     teammate = pilot("Nova Fields", 90000106, "basic_access", "sell")
     group = Group.objects.create(name="Logistics staff")
@@ -209,7 +370,6 @@ def test_market_theme(live_server, settings, theme, width, height):
     iris, rhea = session(main), session(seller)
     courier = session(pilot("Long Distance Courier Pilot", 90000108, "basic_access"))
     logo = [finders.find(f"allianceauth/icons/favicon-{px}x{px}.png") for px in (96, 32)]
-    screenshots.mkdir(exist_ok=True, parents=True)
     if apps.is_installed("aadiscordmultiverse"):
         from aadiscordmultiverse.models import DiscordManagedServer
 
@@ -269,55 +429,7 @@ def test_market_theme(live_server, settings, theme, width, height):
             assert button.locator(".fa-check").count() == 1
 
         def capture(name):
-            page.wait_for_load_state("load")
-            page.evaluate("document.fonts.ready")
-            assert page.locator("html").get_attribute("data-theme") == theme
-            assert (
-                page.evaluate(
-                    "getComputedStyle(document.documentElement).getPropertyValue('--bs-primary').trim()"
-                )
-                == {"flatly": "#2c3e50", "darkly": "#375a7f"}[theme]
-            )
-            assert page.evaluate("document.fonts.check('900 16px \"Font Awesome 6 Free\"')")
-            low_contrast = page.evaluate("""
-                () => {
-                    function luminance(rgb) {
-                        const [r,g,b] = rgb.match(/\\d+/g).slice(0,3).map(n => n/255)
-                            .map(c => c <= .04045 ? c/12.92 : ((c+.055)/1.055)**2.4);
-                        return r*.2126 + g*.7152 + b*.0722;
-                    }
-                    const targets = '.market-results th, .market-results td, .market-results td .text-body-secondary, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary, .notice-panel a, .delete-link, .delete-panel .btn-danger, .order-switch a, .cart-layout :is(h3, dt, dd, output, label, .small, input, select, summary, .btn, strong), .cart-summary [data-count], .buy-actions .btn, .market-nav .badge, .claim-bar :is(label, select, button, .small)';
-                    return [...document.querySelectorAll(targets)].filter(el => {
-                        if (!el.getClientRects().length) return false;
-                        let parent = el;
-                        while (parent && getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)') {
-                            parent = parent.parentElement;
-                        }
-                        const bg = luminance(getComputedStyle(parent).backgroundColor);
-                        const fg = luminance(getComputedStyle(el).color);
-                        return (Math.max(bg,fg)+.05)/(Math.min(bg,fg)+.05) < 4.5;
-                    }).map(el => el.className || el.tagName);
-                }
-            """)
-            assert not low_contrast, (name, low_contrast)
-            if name in ("market", "orders", "history", "team-queue", "desk") and width < 1100:
-                # Check that table column sizing did not carry over to stacked rows.
-                cell = page.locator(".market-results tbody td:first-child").first
-                assert cell.evaluate("el => el.clientWidth > el.parentElement.clientWidth * 0.8")
-            assert not page.evaluate(
-                """() => [...document.querySelectorAll('body,main,.nav-padding,.aamazon,.market-results,.market-panel,.notice-panel')].filter(e => e.clientWidth > 0 && e.scrollWidth > e.clientWidth+1).map(e => e.className)"""
-            ), name
-            if width != 1024:
-                # AA scrolls the content column independently. Capture all fields in long forms.
-                page.evaluate("""() => {
-                    document.activeElement.blur();
-                    document.querySelectorAll('textarea,.nav-padding').forEach(el => el.scrollTop = 0);
-                }""")
-                if not mobile or name != "market":
-                    content = page.locator(".aamazon").evaluate("el => el.offsetHeight")
-                    page.set_viewport_size({"width": width, "height": max(height, content + 105)})
-                page.screenshot(path=screenshots / f"{name}{'-mobile' if mobile else ''}.png")
-                page.set_viewport_size({"width": width, "height": height})
+            capture_page(page, name, theme, width, height)
 
         visit("market")
         capture("market")
@@ -578,11 +690,12 @@ def test_market_theme(live_server, settings, theme, width, height):
         copy_value("Copy combined total", "1240000000")
         ids = page.locator(".delivery-item a:first-child").all_inner_texts()
         assert len(ids) == 2
-        copy_value("Copy all order IDs", " ".join(ids))
+        copy_value("Copy selected order IDs", " ".join(ids))
         page.get_by_role("button", name="Prepare combined contract").click()
         page.get_by_role("button", name="Split into separate orders").wait_for()
         visit("deliveries", team.pk)
         capture("prepared")
+        copy_value("Copy all order IDs", " ".join(ids))
         title = page.locator(".copy-reference dd strong").last.inner_text()
         assert title.startswith("AG-")
         copy_value("Copy contract title", title)

@@ -21,16 +21,20 @@ def selection(user, team, purpose, data):
     except signing.BadSignature as exc:
         raise ValidationError("This selection has expired. Review the current orders.") from exc
     action = data.get("action")
-    if purpose == "claim" and action == "selected":
+    if (purpose, action) in (("claim", "selected"), ("prepare", "prepare")):
         selected = set(data.getlist("chosen"))
         if not selected.issubset({str(pk) for pk, _, _ in rows}):
             raise PermissionDenied
+        if purpose == "prepare" and len(selected) < 2:
+            raise ValidationError(
+                "Choose at least two orders to combine. Use Send separately for one order."
+            )
         rows = [row for row in rows if str(row[0]) in selected]
     elif purpose == "claim" and action == "all":
         listing = data.get("scope")
         if listing != "all":
             rows = [row for row in rows if row[2] and str(row[2]) == listing]
-    elif purpose != "prepare" or action != "prepare":
+    else:
         raise PermissionDenied
     if not rows:
         raise ValidationError("Choose at least one order.")

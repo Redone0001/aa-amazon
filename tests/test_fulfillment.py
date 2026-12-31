@@ -176,7 +176,7 @@ def test_seeder_can_prepare_exact_price_then_split(client, seller, buyer, pair, 
     card = response.context["cards"][0]
     assert set(card["orders"]) == set(pair) and card["units"] == 5
     assert b"Private handover" in response.content
-    form = {"action": "prepare", "snapshot": card["snapshot"]}
+    form = {"action": "prepare", "snapshot": card["snapshot"], "chosen": [o.pk for o in pair]}
     assert client.get(prepare_url).status_code == 405
     assert client.post(prepare_url, form).status_code == 302
     assert client.post(prepare_url, form).url == url
@@ -206,6 +206,83 @@ def test_seeder_can_prepare_exact_price_then_split(client, seller, buyer, pair, 
     assert not CombinedContract.objects.exists()
     assert Order.objects.filter(combined=None, status=Status.OPEN).count() == 2
     assert order.reference.encode() in client.get(path("order", order.pk)).content
+
+
+@pytest.mark.parametrize("receipt", ["esi", "manual"])
+def test_prepare_four_of_five_leaves_fifth_claimed_for_later(
+    client, seller, buyer, team, shared, source, receipt
+):
+    ship = offer(team)
+    delayed = sale(seller, buyer, shared, qty=2)
+    ready = [sale(seller, buyer, ship, qty=n) for n in (1, 2, 1, 3)]
+    before = Order.objects.filter(pk=delayed.pk).values().get()
+    events = delayed.events.count()
+    client.force_login(seller)
+    url = path("deliveries", team.pk)
+    (card,) = client.get(url).context["cards"]
+    assert len(card["orders"]) == 5
+    response = client.post(
+        path("prepare_contract", team.pk),
+        {"action": "prepare", "snapshot": card["snapshot"], "chosen": [o.pk for o in ready]},
+    )
+    group = CombinedContract.objects.get()
+    assert response.url == url + "#" + group.reference
+    assert group.size == 4 and group.total == Decimal("665000000.14")
+    assert set(group.orders.all()) == set(ready)
+    cards = {c["title"]: c for c in client.get(url).context["cards"]}
+    assert cards[delayed.reference]["orders"] == [delayed]
+    assert cards[group.reference]["units"] == 7
+    assert delayed.reference not in cards[group.reference]["references"]
+    first = ready[0]
+    first.refresh_from_db()
+    if receipt == "esi":
+        contract = combined_for(source, first, status="finished", acceptor_id=first.recipient_id)
+        assert contracts.apply_contract(source, first.pk, contract)
+    else:
+        orders.change_order(buyer, first.pk, first.revision, "confirm_group")
+    assert Order.objects.filter(combined=group, status=Status.COMPLETED).count() == 4
+    assert Order.objects.filter(pk=delayed.pk).values().get() == before
+    assert delayed.events.count() == events
+    shared.refresh_from_db()
+    assert shared.stock == 3
+    assert client.get(url).context["cards"][0]["title"] == delayed.reference
+    client.force_login(buyer)
+    assert client.get(path("orders")).context["payment"]["total"] == delayed.total
+    assert contracts.apply_contract(
+        source, delayed.pk, contract_for(source, delayed, contract_id=990001)
+    )
+
+
+def test_prepare_requires_explicit_selection_from_one_signed_card(
+    client, seller, buyer, team, pair, seeder
+):
+    client.force_login(seller)
+    url = path("deliveries", team.pk)
+    prepare = path("prepare_contract", team.pk)
+    data = {"action": "prepare", "snapshot": client.get(url).context["cards"][0]["snapshot"]}
+    one, two = pair
+    new = sale(seller, buyer, offer(team))
+    for chosen in ([], [one.pk], [one.pk, one.pk]):
+        response = client.post(prepare, data | {"chosen": chosen}, follow=True)
+        assert b"Choose at least two orders" in response.content
+    assert client.post(prepare, data | {"chosen": [one.pk, new.pk]}).status_code == 403
+    assert client.post(prepare, data | {"action": "all"}).status_code == 403
+    client.force_login(seeder)
+    assert client.post(prepare, data | {"chosen": [one.pk, two.pk]}).url == url
+    assert not CombinedContract.objects.exists()
+
+
+def test_only_selected_orders_must_still_be_current(client, seller, buyer, team, pair):
+    third = sale(seller, buyer, offer(team))
+    client.force_login(seller)
+    url = path("deliveries", team.pk)
+    prepare = path("prepare_contract", team.pk)
+    data = {"action": "prepare", "snapshot": client.get(url).context["cards"][0]["snapshot"]}
+    orders.change_order(seller, third.pk, third.revision, "return_to_team")
+    assert client.post(prepare, data | {"chosen": [pair[0].pk, third.pk]}).url == url
+    assert not CombinedContract.objects.exists()
+    client.post(prepare, data | {"chosen": [o.pk for o in pair]})
+    assert set(CombinedContract.objects.get().orders.all()) == set(pair)
 
 
 def test_compatible_groups_are_automatic_and_prepared_group_is_fixed(

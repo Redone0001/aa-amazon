@@ -8,11 +8,13 @@
         const [whole, fraction = ""] = text.split(".");
         return BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"));
     };
-    const money = cents => {
+    const priceText = (cents, grouped = false) => {
         const fraction = cents % 100n;
-        return (cents / 100n).toLocaleString("en-US")
-            + (fraction ? "." + String(fraction).padStart(2, "0") : "") + " ISK";
+        const whole = cents / 100n;
+        return (grouped ? whole.toLocaleString("en-US") : String(whole))
+            + (fraction ? "." + String(fraction).padStart(2, "0") : "");
     };
+    const money = cents => priceText(cents, true) + " ISK";
     const countLabel = (n, noun) => format(n, 0) + " " + noun + (n === 1 ? "" : "s");
     const confirmClaims = event => {
         const claims = event.target;
@@ -180,9 +182,51 @@
     }
     const updateCopy = (field, value) => {
         const button = field.closest(".copy-value").querySelector("[data-copy]");
+        if (button.dataset.copy !== value && button.classList.contains("copied")) {
+            button.classList.remove("copied");
+            button.querySelector("i").classList.replace("fa-check", "fa-copy");
+        }
         button.dataset.copy = value;
         button.disabled = !value;
     };
+    for (const form of market.querySelectorAll("[data-prepare]")) {
+        const card = form.closest(".delivery-card");
+        const choices = [...card.querySelectorAll('input[name="chosen"]')];
+        const due = card.querySelector("[data-earliest]");
+        const amount = form.querySelector("[data-total]");
+        const single = form.querySelector("[data-single]");
+        const prepare = form.querySelector('[value="prepare"]');
+        const hint = form.querySelector("[data-hint]");
+        const combinedHint = hint.textContent;
+        const update = () => {
+            const selected = choices.filter(input => input.checked);
+            const links = selected.map(input => input.closest(".delivery-item").querySelector("[data-order]"));
+            const units = selected.reduce((sum, input) => sum + Number(input.dataset.units), 0);
+            const total = selected.reduce((sum, input) => sum + centsOf(input.dataset.isk), 0n);
+            form.querySelector("[data-count]").textContent =
+                selected.length + " of " + countLabel(choices.length, "order") + " selected · " + countLabel(units, "unit");
+            amount.textContent = money(total);
+            updateCopy(amount, selected.length ? priceText(total) : "");
+            updateCopy(form.querySelector("[data-ids]"), links.map(link => link.textContent).join(" "));
+            // The server sorts each card by delivery deadline.
+            due.hidden = !selected.length;
+            if (selected.length) due.querySelector("span").textContent = selected[0].dataset.due;
+            single.hidden = selected.length !== 1;
+            prepare.hidden = selected.length === 1;
+            prepare.disabled = selected.length < 2;
+            if (selected.length === 1) {
+                single.href = links[0].href;
+                single.textContent = "Send " + links[0].textContent + " separately";
+                hint.textContent = "Use this order’s own title for a single contract.";
+            } else {
+                hint.textContent = selected.length ? combinedHint : "Select orders to prepare a contract.";
+            }
+        };
+        card.addEventListener("change", update);
+        window.addEventListener("pageshow", update);
+        update();
+        form.querySelector("[data-selection]").hidden = false;
+    }
     const recipient = market.querySelector("select[name=recipient]");
     if (recipient) {
         const update = () => updateCopy(recipient, recipient.selectedOptions[0]?.textContent.trim() || "");

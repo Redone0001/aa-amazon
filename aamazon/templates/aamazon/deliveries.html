@@ -15,32 +15,56 @@
                     {% elif card.snapshot %}<span class="order-state state-open">Can combine</span>
                     {% else %}<span class="order-state">Single order</span>{% endif %}
                 </div>
-                <div class="small text-body-secondary mt-1"><i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i>{{ first.location }} · Earliest due {{ first.due_at|utc|date:"j M, H:i" }} UTC</div>
+                <div class="small text-body-secondary mt-1"><i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i>{{ first.location }}<span data-earliest> · Earliest due <span>{{ first.due_at|utc|date:"j M, H:i" }} UTC</span></span></div>
+                {% if card.snapshot %}
+                    <p class="small mt-3 mb-0">Uncheck orders that aren’t ready. They stay claimed by you for later.</p>
+                {% endif %}
                 <ul class="list-unstyled mb-2">
                     {% for row in card.orders %}
                         <li class="delivery-item">
-                            <div>
-                                <strong>{{ row.quantity }} × {{ row.title }}</strong>
-                                <div class="small"><a class="text-reset" href="{% url 'aamazon:order' row.pk %}">{{ row.reference }}</a>{% if card.snapshot %} · <a class="text-reset" href="{% url 'aamazon:order' row.pk %}">Send separately</a>{% endif %}</div>
-                                {% if row.note %}<div class="small text-body-secondary">Note · {{ row.note|linebreaksbr }}</div>{% endif %}
+                            <div class="d-flex align-items-start gap-2">
+                                {% if card.snapshot %}
+                                    <input type="checkbox" class="form-check-input" checked name="chosen" value="{{ row.pk|unlocalize }}"
+                                           form="prepare-{{ first.pk|unlocalize }}" id="include-{{ row.pk|unlocalize }}"
+                                           data-isk="{{ row.total|contract_isk }}" data-units="{{ row.quantity|unlocalize }}"
+                                           data-due="{{ row.due_at|utc|date:'j M, H:i' }} UTC">
+                                {% endif %}
+                                <div>
+                                    {% if card.snapshot %}
+                                        <label class="fw-bold" for="include-{{ row.pk|unlocalize }}"><span class="visually-hidden">Include {{ row.reference }} · </span>{{ row.quantity }} × {{ row.title }}</label>
+                                    {% else %}
+                                        <strong>{{ row.quantity }} × {{ row.title }}</strong>
+                                    {% endif %}
+                                    <div class="small"><a class="text-reset" data-order href="{% url 'aamazon:order' row.pk %}">{{ row.reference }}</a>{% if card.snapshot %} · <a class="text-reset" href="{% url 'aamazon:order' row.pk %}">Send separately</a>{% endif %}</div>
+                                    {% if row.note %}<div class="small text-body-secondary">Note · {{ row.note|linebreaksbr }}</div>{% endif %}
+                                </div>
                             </div>
-                            <span>{{ row.total|exact_isk }}</span>
+                            <span>{% if card.snapshot %}<span class="for-later small fw-bold">For later · </span>{% endif %}{{ row.total|exact_isk }}</span>
                         </li>
                     {% endfor %}
                 </ul>
-                <div class="small text-body-secondary">{{ card.orders|length }} order{{ card.orders|length|pluralize }} · {{ card.units }} unit{{ card.units|pluralize }}
-                    {% if card.orders|length > 1 %} · Copy all order IDs {% include "aamazon/copy.html" with value=card.references label="Copy all order IDs" only %}{% endif %}
-                </div>
+                {% if not card.snapshot %}
+                    <div class="small text-body-secondary">{{ card.orders|length }} order{{ card.orders|length|pluralize }} · {{ card.units }} unit{{ card.units|pluralize }}
+                        {% if card.orders|length > 1 %} · Copy all order IDs {% include "aamazon/copy.html" with value=card.references label="Copy all order IDs" only %}{% endif %}
+                    </div>
+                {% endif %}
             </div>
             <div>
                 {% if card.snapshot %}
-                    <form method="post" class="copy-reference" action="{% url 'aamazon:prepare_contract' team.pk %}">
+                    <form method="post" class="copy-reference" id="prepare-{{ first.pk|unlocalize }}" data-prepare action="{% url 'aamazon:prepare_contract' team.pk %}">
                         {% csrf_token %}
                         <input type="hidden" name="snapshot" value="{{ card.snapshot }}">
-                        <div class="small text-body-secondary">Combined total</div>
-                        <span class="copy-value fw-bold fs-5">{{ card.total|exact_isk }}{% include "aamazon/copy.html" with value=card.total|contract_isk label="Copy combined total" only %}</span>
-                        <p class="small mt-2">Prepare one title for all {{ card.orders|length }} orders. You still create the contract in EVE.</p>
+                        <div data-selection hidden>
+                            <div aria-live="polite" aria-atomic="true">
+                                <div class="small text-body-secondary" data-count></div>
+                                <span class="copy-value fw-bold fs-5"><span data-total></span>{% include "aamazon/copy.html" with value="" label="Copy combined total" only %}</span>
+                            </div>
+                            <div class="copy-value small text-body-secondary"><span data-ids>Copy selected order IDs</span>{% include "aamazon/copy.html" with value="" label="Copy selected order IDs" only %}</div>
+                        </div>
+                        <noscript>Choose at least two orders to combine. Use Send separately for one order.</noscript>
+                        <p class="small mt-2" data-hint>Prepare one title for the selected orders, then create the contract in EVE.</p>
                         <button class="btn btn-primary w-100" name="action" value="prepare">Prepare combined contract</button>
+                        <a class="btn btn-primary w-100" data-single hidden></a>
                     </form>
                 {% else %}
                     {% include "aamazon/contract_fields.html" with recipient=first.recipient_name total=card.total reference=card.title only %}

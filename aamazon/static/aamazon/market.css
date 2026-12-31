@@ -456,7 +456,26 @@
 }
 .aamazon .delivery-card:target { border-color: var(--bs-success); }
 .aamazon .delivery-item { padding-block: .85rem; border-bottom: 1px solid var(--bs-border-color); }
-.aamazon .delivery-item > span { font-variant-numeric: tabular-nums; }
+.aamazon .delivery-item > span { font-variant-numeric: tabular-nums; margin-inline-start: auto; }
+.aamazon .delivery-item label { cursor: pointer; }
+.aamazon .delivery-item .form-check-input {
+    flex-shrink: 0;
+    cursor: pointer;
+    width: 1.2rem;
+    height: 1.2rem;
+    margin-top: .15rem;
+    border: 1px solid var(--bs-body-color);
+}
+.aamazon .delivery-item .for-later { display: none; }
+.aamazon .delivery-item:has(input:not(:checked)) .for-later { display: inline; }
+.aamazon .delivery-card [data-prepare] {
+    font-variant-numeric: tabular-nums;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius-lg);
+    padding: 1rem;
+    color: var(--bs-body-color);
+    background: var(--bs-body-bg);
+}
 @container market (max-width: 50rem) {
     .aamazon .team-heading nav { width: 100%; }
     .aamazon .team-heading .btn { flex: 1; }
@@ -514,7 +533,7 @@
 .aamazon .cart-balances dt { font-weight: 500; }
 .aamazon .cart-balances dd { font-weight: 600; margin: 0 0 0 auto; }
 .aamazon .cart-layout :is(input, select, textarea) { border-color: #717981; }
-.aamazon :is(.cart-layout, .buy-actions, .claim-bar) :focus-visible { outline: 3px solid var(--bs-body-color); outline-offset: 3px; }
+.aamazon :is(.cart-layout, .buy-actions, .claim-bar, .delivery-card) :focus-visible { outline: 3px solid var(--bs-body-color); outline-offset: 3px; }
 @container market (max-width: 55rem) {
     .aamazon .cart-layout { grid-template-columns: minmax(0, 1fr); }
 }
@@ -523,4 +542,4 @@
     .aamazon .cart-fields > :first-child { grid-column: 1 / -1; }
     .aamazon .cart-subtotal { gap: .85rem; }
 }
-[data-theme="darkly"] .aamazon :is(.cart-layout, .buy-actions, .claim-bar) .btn-primary { --bs-btn-border-color: #82afd6; }
+[data-theme="darkly"] .aamazon :is(.cart-layout, .buy-actions, .claim-bar, .delivery-card) .btn-primary { --bs-btn-border-color: #82afd6; }
