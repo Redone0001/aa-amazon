@@ -1,4 +1,5 @@
 {% extends "aamazon/base.html" %}
+{% load l10n %}
 {% block market_content %}
 <section class="queue queue-review" aria-label="Review selected orders">
     <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-2">
@@ -12,6 +13,31 @@
     {% endif %}
     {% include "aamazon/team_selection.html" %}
     {% if items %}
+        <div class="pickup mb-3">
+            <details open>
+                <summary>Pickup list <span class="small text-body-secondary fw-normal" data-pickup-count>{{ pickups|length }} listing{{ pickups|length|pluralize }}</span></summary>
+                <noscript><p class="small">Quantities show the selection when you opened this review.</p></noscript>
+                <ul class="pickup-list" aria-label="Units per listing">
+                    {% for group in pickups %}
+                        <li>
+                            <strong class="pickup-qty" data-pickup-units>{{ group.units }} ×</strong>
+                            <div>
+                                <strong data-pickup-title>{{ group.title }}</strong>
+                                {% for variant in group.variants %}
+                                    <div class="small text-body-secondary" data-pickup-key="{{ variant.key|unlocalize }}">
+                                        {% if group.variants|length > 1 %}<span data-version-units>{{ variant.units }} ×</span> Version {{ forloop.counter }} · {% endif %}{{ variant.label }}
+                                    </div>
+                                {% endfor %}
+                            </div>
+                        </li>
+                    {% endfor %}
+                </ul>
+                <p class="small mb-0" data-pickup-empty hidden>Check orders below to build your pickup list.</p>
+            </details>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-copy="" data-copy-pickup hidden>
+                <i class="fa-solid fa-copy me-1" aria-hidden="true"></i>Copy list
+            </button>
+        </div>
         {% include "aamazon/team_rows.html" %}
     {% else %}
         <div class="empty-state"><h4 class="h5">No selected orders available</h4>

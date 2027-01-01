@@ -147,6 +147,7 @@ def test_across_pages_review_rechecks_scope_and_terms(client, seller, buyer, tea
     page = client.post(url, data)
     assert page.context["removed"] == 5
     assert list(page.context["items"]) == [ready, other_page]
+    assert [g["units"] for g in page.context["pickups"]] == [4]
     for secret in (
         b"Silent delivery",
         b"Private character",
@@ -162,6 +163,72 @@ def test_across_pages_review_rechecks_scope_and_terms(client, seller, buyer, tea
     response = client.post(claims, submit | {"chosen": [ready.pk, other_page.pk]})
     assert response.url == path("deliveries", team.pk)
     assert set(Order.objects.filter(seller=seller)) == {ready, other_page}
+
+
+def test_review_pickups_count_units_and_distinguish_same_name_offers(client, seller, buyer, team):
+    ship = offer(team)
+    other = offer(team, ship.title, "X-7OMU")
+    first = buy(buyer, ship, 2)
+    second = buy(pilot("Another buyer", 90880888, "basic_access"), ship, 3)
+    third = buy(buyer, other, 10)
+    ship.title = "Renamed after purchase"
+    ship.save()
+    client.force_login(seller)
+    page = client.post(
+        path("review_claim", team.pk),
+        {"chosen": [key(first), key(third)], "off_page": key(second)},
+    )
+    groups = page.context["pickups"]
+    assert {g["title"]: g["units"] for g in groups} == {
+        f"DPS Svipul · #{ship.pk}": 5,
+        f"DPS Svipul · #{other.pk}": 10,
+    }
+    assert "5 ×" in page.content.decode() and "10 ×" in page.content.decode()
+    assert b"Renamed after purchase" not in page.content
+    amounts = page.context["claim_index"]
+    assert amounts[key(first)][3] == amounts[key(second)][3] != amounts[key(third)][3]
+    assert not Order.objects.filter(seller=seller).exists()
+
+
+def test_review_pickups_keep_unlinked_orders_separate_and_handle_empty(client, seller, buyer, team):
+    ship = offer(team)
+    rows = [buy(buyer, ship, qty) for qty in [5, 10]]
+    Order.objects.filter(pk__in=[o.pk for o in rows]).update(listing=None)
+    client.force_login(seller)
+    url = path("review_claim", team.pk)
+    page = client.post(url, {"chosen": [key(o) for o in rows]})
+    assert sorted(group["units"] for group in page.context["pickups"]) == [5, 10]
+    empty = client.post(url, {"chosen": ["invalid"]})
+    assert not empty.context["pickups"]
+    assert b"Pickup list" not in empty.content
+    assert b"No selected orders available" in empty.content
+
+
+def test_pickup_versions_follow_goods_and_destination_not_price(client, seller, buyer, team):
+    ship = offer(team)
+    ship.description = "Private fit\nEMP S x1000"
+    ship.save()
+    first = buy(buyer, ship, 2)
+    ship.description = "Private fit\r\nEMP S x1000"
+    ship.price = Decimal("100000000")
+    ship.save()
+    second = buy(buyer, ship, 3)
+    ship.title = "DPS Svipul <reserve>"
+    ship.location = "X-7OMU"
+    ship.save()
+    third = buy(buyer, ship, 10)
+    client.force_login(seller)
+    page = client.post(
+        path("review_claim", team.pk), {"chosen": list(map(key, [first, second, third]))}
+    )
+    (group,) = page.context["pickups"]
+    assert group["title"] == f"Listing #{ship.pk}" and group["units"] == 15
+    assert [(v["label"], v["units"]) for v in group["variants"]] == [
+        ("DPS Svipul · Jita", 5),
+        ("DPS Svipul <reserve> · X-7OMU", 10),
+    ]
+    assert b"&lt;reserve&gt;" in page.content
+    assert b"Private fit" not in page.content
 
 
 def test_review_stale_after_review_claims_nothing(client, seller, seeder, team, buyer, shared):

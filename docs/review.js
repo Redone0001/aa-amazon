@@ -20,6 +20,7 @@ const screens = [
     ["team-update", "Update team orders", "Managers can compare fit changes and the exact totals for claimed and unclaimed orders before applying new terms."],
     ["team-listing-filter", "Filter listings", "Search and check several listings together. Apply filters before claiming every match."],
     ["team-breakdown", "By listing", "Compare order counts, quantities and exact ISK by listing across all matching pages."],
+    ["pickup-large", "Pickup list", "See the checked quantities by listing and saved version. Copy the list of items and destinations before you claim."],
     ["team-review", "Review selection", "Check packed m³, ISK and quantities across pages. Uncheck orders to update the totals. Claim selected confirms the checked orders immediately."],
     ["team-pipeline", "Full pipeline", "Check who has claimed each order. Buyer notes and delivery characters stay private until claim."],
     ["combine", "My contracts", "Check grouped items, quantities and notes. Prepare a single contract or send orders separately."],

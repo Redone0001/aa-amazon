@@ -6,18 +6,20 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Version 0.16.0 lets designated seeders [review and update open ship orders](#update-open-ship-orders) after a shared listing’s fit or price changes.
+Version 0.17.0 adds a [pickup list](docs/screenshots/darkly/pickup-large.png) to **Team seeding → Review selected**. See how many units of each listing you need and copy the list before claiming.
+
+**Upgrading from 0.16.0** requires installing the wheel, collecting static files and reloading the AA web processes. Refresh open queue pages. No migration or worker restart is needed.
 
 **Upgrading to 0.16.0** requires migration `0011_team_order_adjustments`. Back up your database, install the package, run `python manage.py migrate aamazon`, collect static files and reload AA's web processes and Celery workers. The migration adds order history fields and registers the new permission. Existing orders and permission assignments stay unchanged. No schedule change is needed.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.16.0-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.17.0-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.16.0) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.17.0) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.16.0/aa_amazon-0.16.0-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.17.0/aa_amazon-0.17.0-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -100,6 +102,10 @@ Select **Seeder view** to bring back management controls. This choice lasts for 
 - **Claim all** covers every eligible order matching the applied filters on every page, regardless of checkboxes. Apply any pending filter changes first. Check the order count, unit count and exact ISK in the confirmation dialog.
 
 Selecting an order does not reserve it. AA removes changed or unavailable orders when you review. If a selected order changes before you claim, the entire claim stops so you can review again. New orders arriving after the page loaded stay in the queue.
+
+**Pickup list.** Open **Review selected** to see how many units of each listing to buy or move. Two orders for two and three Svipuls show as **5 × Svipul**. Check or uncheck orders to update the list, including selections from other pages. **Copy list** copies one line per selected listing with its quantity and delivery location. It omits buyer names, receiving characters and notes.
+
+Listings with matching names have separate IDs. If one listing spans different saved fits or destinations, the list breaks the total down by version. Match the version labels to the order rows below. The numbers are local to this review. A change in price alone does not split a version.
 
 **Packed volume.** Paste one unit’s complete EFT fit or Buy All list into **Description or fitting**. Use English item names, one per line. Include the packaged hull once (the EFT header already supplies it), modules, drones, ammo and other cargo. For Buy All, use an item name and quantity separated by a tab or space, such as `EMP S 1000`. Keep commentary out of the item list. Review reads the description saved at checkout, so later listing edits leave existing orders unchanged. It multiplies the listed contents by the order quantity. Services use 0 m³.
 

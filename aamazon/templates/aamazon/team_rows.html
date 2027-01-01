@@ -21,6 +21,7 @@
                         <div class="small text-body-secondary">
                             <span class="visually-hidden">{{ order.get_category_display }} · </span>
                             <span class="text-nowrap">{{ order.reference }}</span> · {{ order.location }}
+                            {% if review and order.pickup.tag %} · {{ order.pickup.tag }}{% endif %}
                         </div>
                     </div>
                 </div></td>

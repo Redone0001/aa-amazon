@@ -20,6 +20,43 @@
         return (cm3 / 1000000n).toLocaleString("en-US") + (fraction ? "." + fraction : "") + " m³";
     };
     const countLabel = (n, noun) => format(n, 0) + " " + noun + (n === 1 ? "" : "s");
+    const setCopyButton = (button, value) => {
+        if (button.dataset.copy !== value && button.classList.contains("copied")) {
+            button.classList.remove("copied");
+            button.querySelector("i").classList.replace("fa-check", "fa-copy");
+        }
+        button.dataset.copy = value;
+        button.disabled = !value;
+    };
+    const pickup = market.querySelector(".pickup");
+    const updatePickup = quantities => {
+        if (!pickup) return;
+        const lines = [];
+        for (const item of pickup.querySelectorAll("li")) {
+            let total = 0;
+            const details = [];
+            for (const variant of item.querySelectorAll("[data-pickup-key]")) {
+                const units = quantities.get(variant.dataset.pickupKey) || 0;
+                variant.hidden = !units;
+                if (!units) continue;
+                total += units;
+                const count = variant.querySelector("[data-version-units]");
+                if (count) count.textContent = format(units, 0) + " ×";
+                details.push(variant.textContent.trim());
+            }
+            item.hidden = !total;
+            if (!total) continue;
+            const quantity = format(total, 0) + " ×";
+            item.querySelector("[data-pickup-units]").textContent = quantity;
+            const title = item.querySelector("[data-pickup-title]").textContent;
+            lines.push(quantity + " " + title + " — " + details.join(" / "));
+        }
+        pickup.querySelector("[data-pickup-count]").textContent = countLabel(lines.length, "listing");
+        pickup.querySelector("[data-pickup-empty]").hidden = Boolean(lines.length);
+        const copy = pickup.querySelector("[data-copy-pickup]");
+        copy.hidden = false;
+        setCopyButton(copy, lines.join("\n"));
+    };
     const adjustments = market.querySelector("#adjust-orders");
     if (adjustments) {
         const all = adjustments.querySelector("[data-all]");
@@ -143,12 +180,15 @@
         const selected = new Set();
         const update = () => {
             let units = 0, total = 0n, volume = 0n, unknown = 0;
+            const quantities = new Map();
             const offPage = [];
             for (const id of selected) {
-                const [quantity, amount, cm3] = amounts.get(id);
+                const [quantity, amount, cm3, variant] = amounts.get(id);
                 units += quantity;
                 total += centsOf(amount);
                 if (review) {
+                    const key = String(variant);
+                    quantities.set(key, (quantities.get(key) || 0) + quantity);
                     if (cm3 === null) unknown++;
                     else volume += BigInt(cm3);
                 }
@@ -166,6 +206,7 @@
                 countLabel(selected.size, "order") + " · " + countLabel(units, "unit");
             queue.querySelector("[data-selected-total]").textContent = money(total) + " selected";
             if (review) {
+                updatePickup(quantities);
                 const known = packedVolume(volume);
                 let label = known + " packed";
                 if (unknown) {
@@ -385,13 +426,7 @@
         update();
     }
     const updateCopy = (field, value) => {
-        const button = field.closest(".copy-value").querySelector("[data-copy]");
-        if (button.dataset.copy !== value && button.classList.contains("copied")) {
-            button.classList.remove("copied");
-            button.querySelector("i").classList.replace("fa-check", "fa-copy");
-        }
-        button.dataset.copy = value;
-        button.disabled = !value;
+        setCopyButton(field.closest(".copy-value").querySelector("[data-copy]"), value);
     };
     for (const form of market.querySelectorAll("[data-prepare]")) {
         const card = form.closest(".delivery-card");
@@ -490,7 +525,7 @@
             window.prompt("Copy this value", value);
             return;
         }
-        status.textContent = "Copied " + value;
+        status.textContent = button.hasAttribute("data-copy-pickup") ? "Pickup list copied" : "Copied " + value;
         const icon = button.querySelector("i");
         icon.classList.replace("fa-copy", "fa-check");
         button.classList.add("copied");

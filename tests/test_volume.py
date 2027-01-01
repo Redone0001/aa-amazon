@@ -114,6 +114,11 @@ def test_review_uses_order_snapshots_and_exposes_only_row_totals(client, team, s
     ]
     assert ctx["claim_index"][key(first)][2] == "15000007500"
     assert ctx["claim_index"][key(unknown)][2] is None
+    pickups = {group["title"]: group for group in ctx["pickups"]}
+    assert pickups["DPS Svipul"]["units"] == 6
+    assert [v["units"] for v in pickups["DPS Svipul"]["variants"]] == [4, 2]
+    assert pickups["Manual fitting"]["units"] == 1
+    assert b"Version 1" in response.content and b"Version 2" in response.content
     assert "15,000.0075 m³" in response.content.decode()
     assert b"Unknown" in response.content
     assert b"Original fit" not in response.content and b"Damage Control II" not in response.content

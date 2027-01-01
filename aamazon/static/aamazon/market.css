@@ -553,6 +553,47 @@
 .aamazon .queue-breakdown a:hover { background: var(--bs-tertiary-bg); }
 .aamazon .queue-breakdown a span:first-child { text-decoration: underline; }
 .aamazon .queue-breakdown strong { text-align: right; }
+.aamazon .pickup {
+    position: relative;
+    color: var(--bs-body-color);
+    background: var(--bs-body-bg);
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius-lg);
+    padding: .6rem 1rem;
+}
+.aamazon .pickup summary {
+    cursor: pointer;
+    font-weight: 700;
+    margin-inline-end: 7rem;
+    padding-block: .25rem;
+}
+.aamazon .pickup summary span { display: inline-block; margin-inline-start: .45rem; }
+.aamazon .pickup [data-copy-pickup] { position: absolute; top: .55rem; right: .8rem; }
+.aamazon .pickup-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));
+    gap: .65rem 1.25rem;
+    margin: .55rem 0 .25rem;
+    padding: 0;
+    list-style: none;
+}
+.aamazon .pickup-list li:not([hidden]) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    gap: .65rem;
+    font-size: .92rem;
+}
+.aamazon .pickup-qty {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    min-width: 3rem;
+    text-align: center;
+    padding: .15rem .4rem;
+    border-radius: var(--bs-border-radius);
+    color: var(--bs-body-color);
+    background: var(--bs-tertiary-bg);
+}
 .aamazon .claim-bar {
     position: sticky;
     top: .25rem;

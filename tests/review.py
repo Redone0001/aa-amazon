@@ -198,7 +198,7 @@ def capture_page(page, name, theme, width, height):
                     .map(c => c <= .04045 ? c/12.92 : ((c+.055)/1.055)**2.4);
                 return r*.2126 + g*.7152 + b*.0722;
             }
-            const targets = '.adjust-orders :is(h3, p, label, .small, dt, dd, summary, .btn, strong, .badge, a, .form-check-input, [data-count]), .market-results th, .market-results td, .market-results td .text-body-secondary, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary, .notice-panel a, .delete-link, .delete-panel .btn-danger, .order-switch a, .cart-layout :is(h3, dt, dd, output, label, .small, input, select, summary, .btn, strong), .cart-summary [data-count], .buy-actions .btn, .market-nav .badge, .queue :is(.queue-metrics a, label, select, input, button, .small, summary, .queue-breakdown a, strong, [data-hidden-count]), .delivery-card :is(h4, strong, label, .small, a, .btn, [data-total], .delivery-item > span, .form-check-input)';
+            const targets = '.pickup :is(summary, .text-body-secondary, [data-pickup-title], [data-pickup-units], [data-copy-pickup], [data-pickup-count]), .adjust-orders :is(h3, p, label, .small, dt, dd, summary, .btn, strong, .badge, a, .form-check-input, [data-count]), .market-results th, .market-results td, .market-results td .text-body-secondary, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary, .notice-panel a, .delete-link, .delete-panel .btn-danger, .order-switch a, .cart-layout :is(h3, dt, dd, output, label, .small, input, select, summary, .btn, strong), .cart-summary [data-count], .buy-actions .btn, .market-nav .badge, .queue :is(.queue-metrics a, label, select, input, button, .small, summary, .queue-breakdown a, strong, [data-hidden-count]), .delivery-card :is(h4, strong, label, .small, a, .btn, [data-total], .delivery-item > span, .form-check-input)';
             return [...document.querySelectorAll(targets)].filter(el => {
                 if (!el.getClientRects().length) return false;
                 const style = getComputedStyle(el);
@@ -229,7 +229,7 @@ def capture_page(page, name, theme, width, height):
             document.activeElement.blur();
             document.querySelectorAll('textarea,.nav-padding').forEach(el => el.scrollTop = 0);
         }""")
-        if name in ("team-queue", "team-breakdown", "team-listing-filter"):
+        if name in ("team-queue", "team-breakdown", "team-listing-filter", "pickup-large"):
             page.set_viewport_size(
                 {"width": width, "height": max(height, 1540 if mobile else 1090)}
             )
@@ -505,7 +505,9 @@ def test_market_theme(live_server, settings, theme, width, height):
             sales_dm.uncheck()
         page.locator("[data-notification-form] button[type=submit]").click()
         page.get_by_text("Notification preferences saved.", exact=False).wait_for()
-        assert placement.is_checked() and purchases.is_checked()
+        # The success banner is server-rendered. The deferred script initializes the group boxes.
+        expect(placement).to_be_checked()
+        expect(purchases).to_be_checked()
         assert page.locator('#sales [data-channel="discord"]:checked').count() == 0
         if apps.is_installed("aadiscordmultiverse"):
             visit("notifications")
@@ -522,7 +524,7 @@ def test_market_theme(live_server, settings, theme, width, height):
         page.get_by_text("Notification preferences saved.", exact=False).wait_for()
         assert not placement.is_checked()
         if apps.is_installed("aadiscordmultiverse"):
-            assert sales_dm.is_checked()
+            expect(sales_dm).to_be_checked()
         page.goto(sold_out_url)
         page.get_by_role("button", name="Cancel stock alert", exact=False).click()
         page.get_by_role("button", name="Notify me when", exact=False).wait_for()
@@ -870,6 +872,7 @@ def test_market_theme(live_server, settings, theme, width, height):
 def test_order_queue(live_server, settings, team, seller, buyer, theme, width, height):
     settings.DEFAULT_THEME = f"allianceauth.theme.{theme}.auth_hooks.{theme.title()}ThemeHook"
     rows = busy_queue(team, seller)
+    Order.objects.filter(pk=rows[7].pk).update(description="[Svipul, Earlier fit]\nEMP S x800")
     url = live_server.url + path("team", team.pk)
     logo = [finders.find(f"allianceauth/icons/favicon-{px}x{px}.png") for px in (96, 32)]
     key, outsider = session(seller), session(buyer)
@@ -880,6 +883,9 @@ def test_order_queue(live_server, settings, team, seller, buyer, theme, width, h
         )
         page.set_default_timeout(6200)
         page.route("**/*", lambda route: route_assets(route, live_server.url, logo))
+        page.add_init_script("""Object.defineProperty(navigator, 'clipboard', {value: {
+            writeText: async value => { window.pickupText = value; }
+        }})""")
         errors = []
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.context.add_cookies([{"name": "sessionid", "value": outsider, "url": live_server.url}])
@@ -930,6 +936,14 @@ def test_order_queue(live_server, settings, team, seller, buyer, theme, width, h
         page.get_by_role("button", name="Review selected").click()
         expect(boxes).to_have_count(5)
         expect(page.locator(".team-queue input:checked")).to_have_count(5)
+        pickup = page.locator(".pickup")
+        quantities = pickup.locator("[data-pickup-units]:visible")
+        copy = pickup.get_by_role("button", name="Copy list")
+        expect(pickup.locator("[data-pickup-count]")).to_have_text("3 listings")
+        expect(quantities).to_have_text(["3 ×", "3 ×", "3 ×"])
+        pickup.locator("summary").click()
+        expect(quantities).to_have_count(0)
+        pickup.locator("summary").click()
         packed = page.locator("[data-selected-volume]")
         expect(packed).to_have_text("75,060 m³ packed")
         expect(page.locator('td[data-field="Packed volume"]').first).to_have_text("15,022.5 m³")
@@ -937,6 +951,22 @@ def test_order_queue(live_server, settings, team, seller, buyer, theme, width, h
             "Private buyer note" not in page.content() and "Hidden recipient" not in page.content()
         )
         boxes.nth(3).uncheck()
+        expect(quantities).to_have_text(["1 ×", "3 ×", "3 ×"])
+        pickup.locator("summary").focus()
+        page.keyboard.press("Tab")
+        expect(copy).to_be_focused()
+        assert copy.evaluate("el => parseFloat(getComputedStyle(el).outlineWidth) >= 3")
+        page.keyboard.press("Enter")
+        assert page.evaluate("window.pickupText") == (
+            "1 × Devoter · Heavy tackle — X-7OMU\n"
+            "3 × Scimitar · Logistics — X-7OMU\n"
+            "3 × Svipul · DPS — X-7OMU"
+        )
+        boxes.nth(2).uncheck()
+        expect(quantities).to_have_text(["3 ×", "3 ×"])
+        assert "copied" not in copy.get_attribute("class")
+        assert "Devoter" not in copy.get_attribute("data-copy")
+        boxes.nth(2).check()
         expect(balance).to_have_text("1,305,000,000.06 ISK selected")
         expect(packed).to_have_text("55,045 m³ packed")
         capture_page(page, "team-review", theme, width, height)
@@ -970,8 +1000,16 @@ def test_order_queue(live_server, settings, team, seller, buyer, theme, width, h
         expect(packed).to_have_text("5,010 m³ known · 1 unknown")
         boxes.first.uncheck()
         expect(packed).to_have_text("Volume unknown")
+        expect(pickup.locator("[data-pickup-count]")).to_have_text("1 listing")
+        expect(quantities).to_have_text(["1 ×"])
         page.get_by_role("button", name="Clear", exact=True).click()
         expect(packed).to_have_text("0 m³ packed")
+        expect(copy).to_be_disabled()
+        expect(quantities).to_have_count(0)
+        expect(pickup.locator("[data-pickup-empty]")).to_be_visible()
+        page.get_by_label("Select all", exact=True).check()
+        expect(quantities).to_have_count(2)
+        page.get_by_role("button", name="Clear", exact=True).click()
         expect(page.get_by_role("button", name="Claim selected")).to_be_disabled()
         page.get_by_role("link", name="Back to queue").click()
         if width < 600:
@@ -980,7 +1018,16 @@ def test_order_queue(live_server, settings, team, seller, buyer, theme, width, h
         page.get_by_role("button", name="Apply", exact=True).click()
         expect(boxes).to_have_count(61)
         page.get_by_label("Select page").check()
+        page.get_by_role("button", name="Review selected").click()
+        expect(pickup.locator("[data-pickup-count]")).to_have_text("7 listings")
+        expect(pickup.locator("[data-version-units]:visible")).to_have_count(2)
+        expect(pickup).to_contain_text("Fleet reserve with extended cargo")
+        capture_page(page, "pickup-large", theme, width, height)
+        page.get_by_role("checkbox", name="Select " + rows[7].reference).uncheck()
+        expect(pickup.locator("[data-version-units]:visible")).to_have_count(1)
+        assert "Version 1" not in copy.get_attribute("data-copy")
         page.get_by_role("button", name="Clear", exact=True).click()
+        page.get_by_role("link", name="Back to queue").click()
         expect(page.get_by_role("button", name="Review selected")).to_be_disabled()
         page.locator(".queue-listing summary").click()
         find = page.get_by_role("searchbox", name="Find a listing")

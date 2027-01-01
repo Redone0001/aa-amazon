@@ -1,5 +1,6 @@
 """Public team queue fields and exact cross-page totals for a seeder."""
 
+from collections import Counter
 from datetime import timedelta
 
 from django.db.models import F, Max, Q
@@ -181,6 +182,49 @@ def queue_context(team, user, params):
     }
 
 
+def pickup_list(rows):
+    """Count saved order quantities without reading the current catalogue."""
+    groups = {}
+    versions = {}
+    for row in rows:
+        # A missing listing link must not merge unrelated orders.
+        key = str(row.listing_id or row.reference)
+        group = groups.setdefault(key, {"title": row.title, "units": 0, "variants": []})
+        group["units"] += row.quantity
+        # A single listing can span different fits. Keep the fit itself private.
+        terms = (key, row.title, row.location, row.category, row.description.replace("\r\n", "\n"))
+        if terms not in versions:
+            versions[terms] = {
+                "key": len(versions),
+                "title": row.title,
+                "location": row.location,
+                "units": 0,
+            }
+            group["variants"].append(versions[terms])
+        row.pickup = versions[terms]
+        row.pickup["units"] += row.quantity
+
+    names = Counter(group["title"].casefold() for group in groups.values())
+    for key, group in groups.items():
+        variants = group["variants"]
+        renamed = any(v["title"] != group["title"] for v in variants)
+        if renamed:
+            group["title"] = f"Listing #{key}"
+        elif names[group["title"].casefold()] > 1:
+            group["title"] += f" · #{key}"
+        for number, variant in enumerate(variants, start=1):
+            parts = []
+            if names[variant["title"].casefold()] > 1 or renamed:
+                parts.append(f"#{key}")
+            if len(variants) > 1:
+                parts.append(f"Version {number}")
+            variant["tag"] = " · ".join(parts)
+            variant["label"] = " · ".join(
+                filter(None, [variant["title"] if renamed else "", variant["location"]])
+            )
+    return sorted(groups.values(), key=lambda group: group["title"].casefold())
+
+
 def review(team, user, data):
     """The browser remembers identifiers only. Re-read all terms and sign the reviewed rows."""
     keys = set(data.getlist("chosen")) | set(data.get("off_page", "").split())
@@ -192,17 +236,24 @@ def review(team, user, data):
     candidates = available(orders_for(team), user).filter(pk__in=ids).order_by("due_at", "pk")
     rows = [row for row in candidates if f"{row.pk}:{row.revision}" in keys]
     volume.annotate(rows)
+    pickups = pickup_list(rows)
     snapshot = fulfillment.snapshot(
         user, team, "claim", ((o.pk, o.revision, o.listing_id) for o in rows)
     )
     return {
         "items": rows,
+        "pickups": pickups,
         "review": True,
         "unknown_volume": any(o.packed_volume is None for o in rows),
         "snapshot": snapshot,
         "removed": len(keys) - len(rows),
         "claim_index": {
-            f"{o.pk}:{o.revision}": (o.quantity, str(o.total), volume.cubic_cm(o.packed_volume))
+            f"{o.pk}:{o.revision}": (
+                o.quantity,
+                str(o.total),
+                volume.cubic_cm(o.packed_volume),
+                o.pickup["key"],
+            )
             for o in rows
         },
         "now": timezone.now(),
