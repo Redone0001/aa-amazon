@@ -17,6 +17,7 @@ const screens = [
     ["buyer-view", "Buyer view", "Order from your team as a buyer. Another eligible seeder claims and delivers the order."],
     ["team-order", "Order from a team", "The buyer’s stock is reserved while the team chooses who will deliver."],
     ["team-queue", "Team queue", "Compare available orders, the full pipeline and filtered results. Keep track of selected ISK and units as you scroll."],
+    ["team-update", "Update team orders", "Managers can compare fit changes and the exact totals for claimed and unclaimed orders before applying new terms."],
     ["team-listing-filter", "Filter listings", "Search and check several listings together. Apply filters before claiming every match."],
     ["team-breakdown", "By listing", "Compare order counts, quantities and exact ISK by listing across all matching pages."],
     ["team-review", "Review selection", "Check packed m³, ISK and quantities across pages. Uncheck orders to update the totals. Claim selected confirms the checked orders immediately."],

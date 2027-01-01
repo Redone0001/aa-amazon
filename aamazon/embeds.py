@@ -41,6 +41,12 @@ class Notice(Enum):
         "A seeder has taken your order. The original delivery deadline still applies.",
         "You claimed this order. Use the details below for a private contract or arrange a direct trade.",
     )
+    ADJUSTED = (
+        "Team order updated",
+        AMBER,
+        "Review the updated order before accepting delivery.",
+        "Review the revised fit and price before issuing the contract.",
+    )
     RETURNED = (
         "Order returned to team",
         AMBER,
@@ -170,6 +176,7 @@ def message_payload(event, kind, *, buyer):
             Notice.ACCEPTED,
             Notice.REOPENED,
             Notice.CLAIMED,
+            Notice.ADJUSTED,
         )
     )
     item = plain(order.title)
@@ -225,6 +232,8 @@ def message_payload(event, kind, *, buyer):
 
     title = "New import request" if invitation else kind.title
     text = kind.buyer if buyer else kind.seller
+    if kind is Notice.ADJUSTED:
+        text = f"{event.message}\n{text}"
     if order.pending_quote and kind is Notice.CONTRACT:
         title = "Contract sent · quote pending"
         text = (
@@ -342,6 +351,7 @@ def summary_payload(deliveries, when):
                     "PLACED",
                     "ACCEPTED",
                     "CLAIMED",
+                    "ADJUSTED",
                     "TEAM_ORDER",
                     "RETURNED",
                     "REOPENED",

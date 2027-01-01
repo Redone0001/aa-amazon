@@ -576,7 +576,7 @@
 .aamazon .queue-page { cursor: pointer; font-size: .875rem; }
 .aamazon .queue-balance { flex: 1 1 17rem; }
 .aamazon .queue-balance span:empty { display: none; }
-.aamazon .queue .form-check-input {
+.aamazon :is(.queue, .adjust-orders) .form-check-input {
     flex-shrink: 0;
     width: 1.15rem;
     height: 1.15rem;
@@ -714,3 +714,38 @@
     .aamazon .cart-subtotal { gap: .85rem; }
 }
 [data-theme="darkly"] .aamazon :is(.cart-layout, .buy-actions, .queue, .delivery-card) .btn-primary { --bs-btn-border-color: #82afd6; }
+
+.aamazon .adjust-orders label, .aamazon .adjust-orders summary { cursor: pointer; }
+.aamazon .adjust-orders .market-panel:has(input:checked) { border-color: var(--bs-body-color); }
+.aamazon .adjust-heading, .aamazon .adjust-line {
+    display: flex;
+    gap: .4rem 1rem;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+}
+.aamazon .adjust-totals {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+    gap: .5rem 1rem;
+}
+.aamazon .adjust-totals dt { color: var(--bs-secondary-color); font-size: .85rem; }
+.aamazon .adjust-totals dd { margin: 0; font-variant-numeric: tabular-nums; }
+.aamazon .adjust-line {
+    border-bottom: 1px solid var(--bs-border-color);
+    padding-block: .6rem;
+    font-variant-numeric: tabular-nums;
+}
+.aamazon .adjust-orders :is(summary, .form-check-input, .btn):focus-visible {
+    outline: 2px solid var(--bs-body-color);
+    outline-offset: 3px;
+}
+.aamazon .adjust-orders .queue-balance { flex-direction: column; align-items: flex-start; }
+@container market (max-width: 620px) {
+    .aamazon .adjust-orders .claim-bar { font-size: .85rem; }
+    .aamazon .adjust-orders .queue-balance { order: 2; flex-basis: 100%; }
+    .aamazon .adjust-orders .claim-bar .btn { margin-left: auto; }
+    .aamazon .adjust-totals > div { display: flex; justify-content: space-between; gap: .35rem; }
+    .aamazon .adjust-totals dd { text-align: right; }
+    .aamazon .adjust-line { flex-direction: column; align-items: flex-start; }
+}

@@ -18,6 +18,7 @@ from esi.decorators import token_required
 from kombu.exceptions import OperationalError
 
 from . import (
+    adjustments,
     cart,
     contracts,
     discord,
@@ -94,6 +95,9 @@ def page(request, template, title, section, **context):
         context["user_teams"] = memberships
         context["team_inbox"] = max(memberships, key=lambda group: group.waiting)
         context["team_waiting"] = sum(counts.values())
+        team = context.get("team")
+        if team and team in memberships:
+            context["can_adjust_orders"] = request.user.has_perm("aamazon.adjust_team_orders")
     if request.user.has_perm("aamazon.import_goods"):
         context["import_count"] = unquoted(request.user).count()
     return render(
@@ -536,6 +540,30 @@ def checkout(request, pk=None):
         item=item,
         form=form,
         policy=MarketSettings.get_solo(),
+    )
+
+
+@seller_only
+@not_while_impersonating
+@require_http_methods(["GET", "POST"])
+def adjust_orders(request, team_pk):
+    team = get_object_or_404(teams.managed_teams(request.user), pk=team_pk)
+    if request.method == "POST":
+        try:
+            count = adjustments.apply(request.user, team, request.POST.getlist("listing"))
+        except ValidationError as exc:
+            messages.error(request, exc.message)
+        else:
+            messages.success(request, f"Updated {count} open order{'s' if count != 1 else ''}.")
+        return redirect("aamazon:adjust_orders", team.pk)
+    return page(
+        request,
+        "adjust_orders",
+        "Update orders",
+        "team",
+        team=team,
+        team_tab="adjust",
+        **adjustments.preview(request.user, team),
     )
 
 

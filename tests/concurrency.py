@@ -260,3 +260,40 @@ def test_quote_completion_races_have_one_winner(other, buyer, importer):
     else:
         assert order.status == (Status.REQUESTED if other == "release" else Status.WITHDRAWN)
         assert not order.contract_id and not order.committed_at
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("op", ["review", "claim"])
+def test_competing_team_order_updates(team, seller, buyer, seeder, op):
+    from aamazon import adjustments
+
+    from .test_adjustments import grant, revise, tokens
+    from .test_fulfillment import offer
+    from .test_stock import buy
+
+    manager = grant(seller)
+    other = grant(seeder)
+    item = offer(team)
+    row = buy(buyer, item)
+    revise(item, price=210)
+    reviews = [tokens(person, team) for person in (manager, other)]
+    ready = Barrier(2, timeout=10)
+
+    def submit(number):
+        try:
+            ready.wait()
+            if op == "claim" and number:
+                orders.claim_order(other, team.pk, row.pk, row.revision)
+            else:
+                adjustments.apply(other if number else manager, team, reviews[number])
+            return True
+        except ValidationError:
+            return False
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(submit, [0, 1], timeout=30))
+    row.refresh_from_db()
+    assert sum(results) == 1 and row.events.count() == row.revision == 2
+    assert (row.unit_price == 210) != (row.seller_id == other.pk)

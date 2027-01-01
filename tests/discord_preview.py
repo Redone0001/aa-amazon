@@ -44,9 +44,9 @@ def example(kind, when=WHEN):
         order.unit_price = 156000000 if importing else 235000000
         order.delivery_hours = 24 if importing else 6
         order.due_at = when + timedelta(hours=order.delivery_hours)
-    if kind in (Notice.TEAM_ORDER, Notice.RETURNED, Notice.CLAIMED):
+    if kind in (Notice.TEAM_ORDER, Notice.RETURNED, Notice.CLAIMED, Notice.ADJUSTED):
         order.team = SeedingTeam(pk=7, name="Aurora Logistics")
-        if kind != Notice.CLAIMED:
+        if kind not in (Notice.CLAIMED, Notice.ADJUSTED):
             order.seller_name = ""
     if kind in (Notice.CONTRACT, Notice.COMPLETED):
         order.contract_id = 4100042
@@ -54,6 +54,8 @@ def example(kind, when=WHEN):
     if status == Status.COMPLETED:
         order.completed_at = when
     event = OrderEvent(order=order, created_at=when)
+    if kind == Notice.ADJUSTED:
+        event.message = "Fit updated. Unit price changed from 240,000,000 ISK to 235,000,000 ISK. Total changed from 480,000,000 ISK to 470,000,000 ISK."
     return {
         "buyer": message_payload(event, kind, buyer=True),
         "seller": message_payload(event, kind, buyer=False) if kind.seller else None,

@@ -43,12 +43,13 @@ def test_defaults_cover_all_notifications_and_roles():
                 if channel == "discord":
                     assert preferences.DEFAULTS[key]
         assert preferences.DEFAULTS[channel + "_buyer_RESTOCK"]
-    assert len(preferences.DEFAULTS) == 66
+    assert len(preferences.DEFAULTS) == 70
     assert {
         key for key, on in preferences.DEFAULTS.items() if on and key.startswith("aa_buyer")
     } == {
         "aa_buyer_DECLINED",
         "aa_buyer_CLAIMED",
+        "aa_buyer_ADJUSTED",
         "aa_buyer_RETURNED",
         "aa_buyer_QUOTED",
         "aa_buyer_RETRACTED",
@@ -66,6 +67,7 @@ def test_defaults_cover_all_notifications_and_roles():
         "aa_seller_RETURNED",
         "aa_seller_REQUESTED",
         "aa_seller_ACCEPTED",
+        "aa_seller_ADJUSTED",
         "aa_seller_QUOTE_DECLINED",
         "aa_seller_CONTRACT",
         "aa_seller_COMPLETED",

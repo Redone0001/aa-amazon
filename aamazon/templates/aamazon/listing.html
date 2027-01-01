@@ -29,7 +29,7 @@
             {% include "aamazon/terms.html" with price_label="Price per unit" %}
             {% bootstrap_field form.stock %}
             <p class="small text-body-secondary border-top pt-3">
-                {% if item %}Changes only apply to new orders.{% if not item.active %} Saving keeps the listing paused.{% endif %}
+                {% if item %}Saving changes only affects new orders.{% if can_adjust_orders and item.category == "ship" %} After saving, use <strong>Team seeding → Update orders</strong> to review existing orders.{% endif %}{% if not item.active %} Saving keeps the listing paused.{% endif %}
                 {% elif user_teams %}Personal listings are sold under {{ user.profile.main_character.character_name }}. Shared listings display the team name.{% endif %}
                 {% if not item and not user_teams %}Your listing will appear under {{ user.profile.main_character.character_name }}. Buyers can order more than one unit.{% endif %}
             </p>

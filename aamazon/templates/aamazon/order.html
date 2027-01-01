@@ -56,6 +56,12 @@
             {% for event in order.events.all %}
                 <div class="history-entry">
                     <div>{{ event.message }}</div>
+                    {% if event.previous_fit != None %}
+                        <details class="my-2 small">
+                            <summary>Previous fit</summary>
+                            <pre class="item-list mt-2">{{ event.previous_fit|default:"No fit provided" }}</pre>
+                        </details>
+                    {% endif %}
                     <div class="small text-body-secondary">{{ event.actor }} · {{ event.created_at|utc|date:"j M Y, H:i" }} UTC</div>
                 </div>
             {% endfor %}

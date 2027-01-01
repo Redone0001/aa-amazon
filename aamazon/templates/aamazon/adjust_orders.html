@@ -1,0 +1,78 @@
+{% extends "aamazon/base.html" %}
+{% load aamazon l10n %}
+{% block market_content %}
+<section class="adjust-orders" aria-labelledby="adjust-heading">
+    <h3 id="adjust-heading" class="h5 fw-bold">Update open ship orders</h3>
+    <p class="mb-2">Apply the current fit and unit price to the orders shown, including claimed orders. Buyers and assigned seeders receive updates according to their preferences.</p>
+    <p class="small text-body-secondary mb-2"><strong>Check contract sync first.</strong> Unsynced contracts can still appear here. AAmazon skips prepared or sent contracts, pending direct trades and closed orders. Quantities, stock, recipients and deadlines stay the same.</p>
+    {% if skipped %}
+        <div class="d-flex flex-wrap gap-2 small mb-3">
+            <strong>Skipped</strong>
+            {% for reason, count in skipped.items %}<span class="border rounded px-2">{{ reason }} · {{ count }}</span>{% endfor %}
+        </div>
+    {% endif %}
+    {% if changes %}
+        <form method="post" class="mt-3" id="adjust-orders">
+            {% csrf_token %}
+            <div class="claim-bar">
+                <label class="queue-page" hidden><input type="checkbox" class="form-check-input m-0" data-all> Select all</label>
+                <div class="queue-balance" role="status" aria-live="polite">
+                    <span data-count>Choose the listings to update.</span>
+                    <strong data-total></strong>
+                </div>
+                <button class="btn btn-primary" type="submit">Update selected orders</button>
+            </div>
+            {% for change in changes %}
+                <article class="market-panel mb-3">
+                    <div class="adjust-heading">
+                        <label class="d-flex align-items-start gap-2">
+                            <input type="checkbox" name="listing" class="form-check-input" value="{{ change.token }}"
+                                   data-orders="{{ change.rows|length|unlocalize }}" data-units="{{ change.units|unlocalize }}"
+                                   data-before="{{ change.before|contract_isk }}" data-after="{{ change.after|contract_isk }}">
+                            <span>
+                                <strong>{{ change.listing.title }}</strong>
+                                <span class="d-block small text-body-secondary">#{{ change.listing.pk|unlocalize }} · {{ change.listing.location }}</span>
+                            </span>
+                        </label>
+                        <div class="d-flex gap-2">
+                            {% if change.fits %}<span class="badge text-bg-primary">Fit changed</span>{% endif %}
+                            {% if change.price_changed %}<span class="badge text-bg-primary">Price changed</span>{% endif %}
+                        </div>
+                    </div>
+                    <dl class="adjust-totals my-3">
+                        <div><dt>Open orders</dt><dd>{{ change.rows|length }} <span class="small text-body-secondary">· {{ change.assigned }} claimed · {{ change.units }} unit{{ change.units|pluralize }}</span></dd></div>
+                        <div><dt>Current total</dt><dd>{{ change.before|exact_isk }}</dd></div>
+                        <div><dt>New total</dt><dd>{{ change.after|exact_isk }}</dd></div>
+                        <div><dt>Difference</dt><dd>{% if change.difference > 0 %}+{% endif %}{{ change.difference|exact_isk }}</dd></div>
+                    </dl>
+                    <details>
+                        <summary class="fw-bold">Review {{ change.rows|length }} order{{ change.rows|length|pluralize }}{% if change.fits %} and fit changes{% endif %}</summary>
+                        {% for order, new_total in change.lines %}
+                            <div class="adjust-line small">
+                                <div><strong>{{ order.reference }}</strong> · {{ order.seller_name|default:"Unclaimed" }}
+                                    {% if order.title != change.listing.title %}<span class="d-block">{{ order.title }}</span>{% endif %}
+                                </div>
+                                <div>{{ order.quantity }} × {{ order.unit_price|exact_isk }}{% if order.unit_price != change.listing.price %} → {{ change.listing.price|exact_isk }} each{% endif %}</div>
+                                <div>Total <strong>{{ order.total|exact_isk }}{% if order.unit_price != change.listing.price %} → {{ new_total|exact_isk }}{% endif %}</strong></div>
+                            </div>
+                        {% endfor %}
+                        {% for references, diff in change.comparisons %}
+                            <div class="mt-3 small">
+                                <strong>Fit changes</strong> · {% for reference in references %}<span class="text-nowrap">{{ reference }}</span>{% if not forloop.last %}, {% endif %}{% endfor %}
+                                <span class="text-body-secondary d-block mb-1">− removed &nbsp; + added</span>
+                                <pre class="item-list">{{ diff }}</pre>
+                            </div>
+                        {% endfor %}
+                    </details>
+                </article>
+            {% endfor %}
+        </form>
+    {% else %}
+        <div class="empty-state mt-3">
+            <i class="fa-solid fa-clipboard-check" aria-hidden="true"></i>
+            <h4 class="h5">No open ship orders to update</h4>
+            <a class="text-reset" href="{% url 'aamazon:team_listings' team.pk %}">View shared listings</a>
+        </div>
+    {% endif %}
+</section>
+{% endblock %}

@@ -16,6 +16,7 @@ urlpatterns = [
     path("listings/<int:pk>/watch/", views.watch_stock, name="watch_stock"),
     path("listings/<int:pk>/order/", views.checkout, name="checkout"),
     path("teams/<int:team_pk>/", views.team_queue, name="team"),
+    path("teams/<int:team_pk>/adjust/", views.adjust_orders, name="adjust_orders"),
     path("teams/<int:team_pk>/claim/review/", views.review_claim, name="review_claim"),
     path("teams/<int:team_pk>/claim/", views.bulk_claim, name="bulk_claim"),
     path("teams/<int:team_pk>/contracts/", views.deliveries, name="deliveries"),

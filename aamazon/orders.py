@@ -11,7 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import fulfillment, preferences, teams
-from .discord import queue_event, queue_restock
+from .discord import queue_event, queue_restock, supersede_terms
 from .embeds import Notice, absolute_url
 from .models import (
     MAX_ISK,
@@ -42,8 +42,25 @@ def check_revision(obj, revision):
         raise ValidationError("This page is out of date. Reload it to review the latest changes.")
 
 
-def record(order, actor, message, *, kind, former_seller=None, seeders=None):
-    event = order.events.create(actor=actor, message=message)
+def record(
+    order,
+    actor,
+    message,
+    *,
+    kind,
+    former_seller=None,
+    seeders=None,
+    previous_fit=None,
+    previous_unit_price=None,
+):
+    event = order.events.create(
+        actor=actor,
+        message=message,
+        previous_fit=previous_fit,
+        previous_unit_price=previous_unit_price,
+    )
+    if kind is Notice.ADJUSTED:
+        supersede_terms(event)
     if order.team_id and kind in (Notice.CLAIMED, Notice.WITHDRAWN, Notice.RETURNED):
         # A stale invitation retry must not delay the actual delivery instructions.
         obsolete = (
@@ -93,6 +110,9 @@ def record(order, actor, message, *, kind, former_seller=None, seeders=None):
             path = reverse("aamazon:review_request", args=[order.pk])
         elif not buyer and kind in (Notice.QUOTE_DECLINED, Notice.RETRACTED):
             path = reverse("aamazon:desk")
+        elif kind is Notice.ADJUSTED:
+            title = f"AAmazon · Order updated · {order.reference}"
+            text = f"{order.title} × {order.quantity}. {message} Review the updated order before delivery."
         body = f"{text}\n{absolute_url(path) or path}"
         transaction.on_commit(
             lambda user=user, title=title, body=body: notify.info(user, title, body), robust=True

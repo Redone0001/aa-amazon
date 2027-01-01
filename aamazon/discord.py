@@ -7,7 +7,7 @@ from math import ceil
 from allianceauth import __url__ as auth_url
 from django.apps import apps
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from . import __version__, preferences, schedules, teams
@@ -87,6 +87,26 @@ def _enqueue(event, kind, recipient_ids, choices):
         )
         if created and slot is None:
             transaction.on_commit(lambda pk=delivery.pk: deliver_discord.delay(pk), robust=True)
+
+
+def supersede_terms(event):
+    """Keep waiting team invitations, but retire obsolete amounts and instructions."""
+    order = event.order
+    pending = DiscordDelivery.objects.filter(event__order=order, state=State.PENDING)
+    if order.needs_seeder:
+        # Digests read the live amount. Immediate retries have a frozen embed.
+        invites = pending.filter(
+            kind__in=[Notice.TEAM_ORDER.name, Notice.RETURNED.name], digest_at=None
+        ).exclude(user_id=order.buyer_id)
+        for invite in invites.select_related("event"):
+            invite.event.order = order
+            invites.filter(pk=invite.pk).update(
+                payload=message_payload(invite.event, Notice[invite.kind], buyer=False)
+            )
+    pending.filter(
+        Q(kind__in=[Notice.CLAIMED.name, Notice.REOPENED.name, Notice.ADJUSTED.name])
+        | Q(user_id=order.buyer_id, kind__in=[Notice.TEAM_ORDER.name, Notice.RETURNED.name])
+    ).update(state=State.SKIPPED, payload={}, next_attempt_at=None, detail="Team order updated")
 
 
 def queue_restock(listing, users):
@@ -253,10 +273,13 @@ def can_receive_order(delivery, user):
     if (
         order.combined_id
         and user.pk == order.seller_id
-        and delivery.kind in (Notice.CLAIMED.name, Notice.REOPENED.name)
+        and delivery.kind in (Notice.CLAIMED.name, Notice.REOPENED.name, Notice.ADJUSTED.name)
     ):
         # A queued single-order title is obsolete once the seeder prepares a group.
         return False
+    if delivery.kind == Notice.ADJUSTED.name and user.pk != order.buyer_id:
+        if order.status != Status.OPEN or order.confirmation_requested or order.contract_id:
+            return False
     if (
         delivery.kind in (Notice.TEAM_ORDER.name, Notice.RETURNED.name)
         and user.pk != order.buyer_id
@@ -264,7 +287,9 @@ def can_receive_order(delivery, user):
         return (
             order.needs_seeder
             and teams.for_user(user).filter(pk=order.team_id).exists()
-            and not order.events.filter(pk__gt=delivery.event_id).exists()
+            and not order.events.filter(
+                pk__gt=delivery.event_id, previous_unit_price__isnull=True
+            ).exists()
         )
     if delivery.kind == Notice.CLAIMED.name and (
         not order.claimed_at or order.claimed_at > delivery.event.created_at

@@ -166,6 +166,7 @@ class Listing(models.Model):
         permissions = [
             ("basic_access", "Can use AAmazon and place orders"),
             ("sell", "Can publish listings and sell goods"),
+            ("adjust_team_orders", "Can update fits and prices on open team orders"),
             ("import_goods", "Can view and quote import requests"),
         ]
         constraints = [
@@ -371,6 +372,10 @@ class OrderEvent(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     actor = models.CharField(max_length=254)
     message = models.CharField(max_length=255)
+    previous_fit = models.TextField(null=True, editable=False)
+    previous_unit_price = models.DecimalField(
+        max_digits=15, decimal_places=2, null=True, editable=False
+    )
 
     class Meta:
         ordering = ["-pk"]

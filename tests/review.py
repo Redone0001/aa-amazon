@@ -27,8 +27,10 @@ from aamazon.models import (
 from aamazon.templatetags.aamazon import isk
 
 from .helpers import add_character, contract_for, path, pilot, token_for
+from .test_adjustments import grant, revise
 from .test_fulfillment import offer, sale
 from .test_queue import DEMO_TYPES, busy_queue
+from .test_stock import buy
 
 SCREENSHOTS = Path("docs/screenshots")
 MOBILE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
@@ -196,7 +198,7 @@ def capture_page(page, name, theme, width, height):
                     .map(c => c <= .04045 ? c/12.92 : ((c+.055)/1.055)**2.4);
                 return r*.2126 + g*.7152 + b*.0722;
             }
-            const targets = '.market-results th, .market-results td, .market-results td .text-body-secondary, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary, .notice-panel a, .delete-link, .delete-panel .btn-danger, .order-switch a, .cart-layout :is(h3, dt, dd, output, label, .small, input, select, summary, .btn, strong), .cart-summary [data-count], .buy-actions .btn, .market-nav .badge, .queue :is(.queue-metrics a, label, select, input, button, .small, summary, .queue-breakdown a, strong, [data-hidden-count]), .delivery-card :is(h4, strong, label, .small, a, .btn, [data-total], .delivery-item > span, .form-check-input)';
+            const targets = '.adjust-orders :is(h3, p, label, .small, dt, dd, summary, .btn, strong, .badge, a, .form-check-input, [data-count]), .market-results th, .market-results td, .market-results td .text-body-secondary, .item-list, .copy-reference, .product-icon, .order-state, .btn-outline-primary, .notice-panel a, .delete-link, .delete-panel .btn-danger, .order-switch a, .cart-layout :is(h3, dt, dd, output, label, .small, input, select, summary, .btn, strong), .cart-summary [data-count], .buy-actions .btn, .market-nav .badge, .queue :is(.queue-metrics a, label, select, input, button, .small, summary, .queue-breakdown a, strong, [data-hidden-count]), .delivery-card :is(h4, strong, label, .small, a, .btn, [data-total], .delivery-item > span, .form-check-input)';
             return [...document.querySelectorAll(targets)].filter(el => {
                 if (!el.getClientRects().length) return false;
                 const style = getComputedStyle(el);
@@ -1012,3 +1014,95 @@ def test_order_queue(live_server, settings, team, seller, buyer, theme, width, h
         assert not errors, errors
         browser.close()
     assert set(Order.objects.filter(seller=seller)) == {rows[i] for i in (0, 1, 3, 50, 65)}
+
+
+@pytest.mark.parametrize("theme", ["flatly", "darkly"])
+@pytest.mark.parametrize(("width", "height"), [(1440, 940), (390, 844)])
+def test_team_updates(live_server, settings, team, seller, buyer, seeder, theme, width, height):
+    settings.DEFAULT_THEME = f"allianceauth.theme.{theme}.auth_hooks.{theme.title()}ThemeHook"
+    manager = grant(seller)
+    location = "X-7OMU · Fleet staging"
+    ship = offer(team, "DPS Svipul", location)
+    revise(
+        ship,
+        fit="[Svipul, Fleet]\nDamage Control II\nGyrostabilizer II\n\nRepublic Fleet EMP S x1000",
+    )
+    alt = add_character(buyer, "Private delivery pilot", 90000201)
+    first = sale(seeder, buyer, ship, alt, qty=2)
+    second = buy(buyer, ship)
+    trade = sale(seeder, buyer, ship)
+    orders.change_order(seeder, trade.pk, trade.revision, "request_confirmation")
+    revise(
+        ship, price=98000000, fit=ship.description.replace("x1000", "x1600") + "\nBarrage S x1200"
+    )
+    second_ship = offer(team, "Scimitar · Logistics", location, 245000000)
+    sale(seeder, buyer, second_ship, qty=3)
+    revise(second_ship, price=242000000)
+    last = offer(
+        team,
+        "Shield logistics · Long range support and emergency capacitor transfer with extra cargo",
+        location,
+        280000000,
+    )
+    buy(buyer, last)
+    revise(last, fit="[Basilisk, Shield logistics]\nLarge Remote Shield Booster II")
+    for n, row in enumerate([first, second]):
+        Order.objects.filter(pk=row.pk).update(reference=f"AA-81E4C47007B{n}")
+    url = live_server.url + path("adjust_orders", team.pk)
+    queue_url = live_server.url + path("team", team.pk)
+    key, member = session(manager), session(seeder)
+    logo = [finders.find(f"allianceauth/icons/favicon-{px}x{px}.png") for px in (96, 32)]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        page = browser.new_page(
+            viewport={"width": width, "height": height}, user_agent=MOBILE if width < 600 else None
+        )
+        page.set_default_timeout(6200)
+        page.route("**/*", lambda route: route_assets(route, live_server.url, logo))
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.context.add_cookies([{"name": "sessionid", "value": member, "url": live_server.url}])
+        assert page.goto(queue_url).status == 200
+        assert page.get_by_role("link", name="Update orders").count() == 0
+        assert page.goto(url).status == 404
+        assert "Private delivery pilot" not in page.content()
+        page.context.add_cookies([{"name": "sessionid", "value": key, "url": live_server.url}])
+        assert page.goto(queue_url).status == 200
+        page.get_by_role("link", name="Update orders").click()
+        expect(page).to_have_url(url)
+        assert (
+            "Private delivery pilot" not in page.content()
+            and "Private handover" not in page.content()
+        )
+        submit = page.get_by_role("button", name="Update selected orders")
+        expect(submit).to_be_disabled()
+        first_box = page.get_by_role("checkbox", name="DPS Svipul")
+        first_box.focus()
+        page.keyboard.press("Space")
+        assert first_box.evaluate(
+            "el => el.matches(':focus-visible') && parseFloat(getComputedStyle(el).outlineWidth)>=2"
+        )
+        expect(page.locator("#adjust-orders [data-total]")).to_have_text(
+            "285,000,000.06 ISK → 294,000,000 ISK"
+        )
+        all_box = page.get_by_role("checkbox", name="Select all")
+        expect(all_box).to_have_js_property("indeterminate", True)
+        all_box.check()
+        expect(page.locator("#adjust-orders [data-count]")).to_have_text(
+            "3 listings · 4 orders · 7 units"
+        )
+        expect(page.locator("#adjust-orders [data-total]")).to_have_text(
+            "1,300,000,000.06 ISK → 1,300,000,000 ISK"
+        )
+        page.locator(".adjust-orders summary").first.click()
+        expect(page.locator(".adjust-orders pre").first).to_contain_text("+Barrage S x1200")
+        capture_page(page, "team-update", theme, width, height)
+        all_box.uncheck()
+        expect(submit).to_be_disabled()
+        all_box.check()
+        submit.click()
+        expect(page.get_by_text("No open ship orders to update")).to_be_visible()
+        expect(page.get_by_text("Updated 4 open orders.", exact=True)).to_be_visible()
+        capture_page(page, "team-update-empty", theme, width, height)
+        assert not errors
+        browser.close()

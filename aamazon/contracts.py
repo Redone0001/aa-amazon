@@ -97,6 +97,15 @@ def matches(source, order, contract):
         if not started:
             return False
         earliest = started.replace(microsecond=0)
+        if order.team_id and not order.combined_id:
+            # An unsynced contract for a different fit can have the same price and ID.
+            revised = (
+                order.events.filter(previous_unit_price__isnull=False)
+                .values_list("created_at", flat=True)
+                .first()
+            )
+            if revised:
+                earliest = max(earliest, revised)
     issuer = contract.issuer_corporation_id if source.corporate else contract.issuer_id
     return (
         contract.for_corporation == source.corporate

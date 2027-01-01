@@ -23,6 +23,13 @@ def for_user(user):
     return SeedingTeam.objects.filter(group__user=user)
 
 
+def managed_teams(user):
+    """A manager must also be an eligible seeder on this particular team."""
+    if not user.has_perm("aamazon.adjust_team_orders"):
+        return SeedingTeam.objects.none()
+    return for_user(user)
+
+
 def candidates(team):
     if not team.group_id:
         return get_user_model().objects.none()

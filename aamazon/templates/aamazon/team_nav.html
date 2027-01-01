@@ -11,6 +11,7 @@
         <a class="btn btn-sm {% if team_tab == 'deliveries' %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="{% url 'aamazon:deliveries' team.pk %}">My contracts</a>
         <a class="btn btn-sm {% if team_tab == 'listings' %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="{% url 'aamazon:team_listings' team.pk %}">Shared listings</a>
         <a class="btn btn-sm {% if team_tab == 'summary' %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="{% url 'aamazon:team_summary' team.pk %}">Team summary</a>
+        {% if can_adjust_orders %}<a class="btn btn-sm {% if team_tab == 'adjust' %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="{% url 'aamazon:adjust_orders' team.pk %}">Update orders</a>{% endif %}
     </nav>
 </section>
 {% if user_teams|length > 1 %}

@@ -869,3 +869,57 @@ def test_fallback_does_not_override_real_or_pending_registration(guild, buyer, s
     assert discord.linked_uid(buyer, GUILD) == uid
     buyer.is_active = False
     assert discord.linked_uid(buyer, GUILD) is None
+
+
+def test_revised_orders_override_stale_amounts(guild, shared, team, buyer, seeder, seller, offline):
+    from aamazon import adjustments
+
+    from .test_adjustments import grant, revise, tokens
+
+    manager = grant(seeder)
+    order = orders.place_order(buyer, checkout(buyer), shared)
+    waiting = orders.place_order(buyer, checkout(buyer), shared)
+    orders.claim_order(seller, team.pk, order.pk, 1)
+    revise(shared, price="130000000.75", fit="Updated fit")
+    assert adjustments.apply(manager, team, tokens(manager, team)) == 2
+    assert delivery(order, seller, Notice.CLAIMED).state == State.SKIPPED
+    assert delivery(waiting, buyer, Notice.TEAM_ORDER).state == State.SKIPPED
+    assert DiscordDelivery.objects.filter(kind="ADJUSTED").count() == 3
+    assert not DiscordDelivery.objects.filter(kind="ADJUSTED", user=manager).exists()
+    for row, user in [(order, seller), (order, buyer), (waiting, buyer)]:
+        dm = delivery(row, user, Notice.ADJUSTED)
+        embed = dm.payload["embeds"][0]
+        assert "250,000,000 ISK to 260,000,001.50 ISK" in embed["description"]
+        assert "Fit updated." in embed["description"] and "secret" not in str(embed)
+        assert ("260000001.50" in str(embed)) == (user == seller)
+        tasks.deliver_discord(dm.pk)
+        dm.refresh_from_db()
+        assert dm.state == State.SENT
+    invite = delivery(waiting, seller, Notice.TEAM_ORDER)
+    assert "260,000,001.50 ISK" in str(invite.payload) and "Buyer Pilot" not in str(invite.payload)
+    tasks.deliver_discord(invite.pk)
+    invite.refresh_from_db()
+    assert invite.state == State.SENT
+
+
+def test_revised_group_cannot_send_outdated_instructions(
+    guild, shared, team, buyer, seeder, seller, offline
+):
+    from aamazon import adjustments
+
+    from .test_adjustments import grant, revise, tokens
+    from .test_fulfillment import sale as assigned
+
+    manager = grant(seeder)
+    a, b = [assigned(seller, buyer, shared) for _ in range(2)]
+    NotificationPreference.objects.create(user=buyer, overrides={"discord_buyer_ADJUSTED": False})
+    revise(shared, price="138000000")
+    adjustments.apply(manager, team, tokens(manager, team))
+    assert not DiscordDelivery.objects.filter(user=buyer, kind="ADJUSTED").exists()
+    fulfillment.prepare(seller, team, {o.pk: o.revision + 1 for o in (a, b)})
+    for row in (a, b):
+        dm = delivery(row, seller, Notice.ADJUSTED)
+        tasks.deliver_discord(dm.pk)
+        dm.refresh_from_db()
+        assert dm.state == State.SKIPPED
+    offline[0].assert_not_called()

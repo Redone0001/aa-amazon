@@ -6,20 +6,18 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Version 0.15.0 lets importers [send a contract for a pending quote](#imports). When the intended character accepts a matching private item exchange, contract sync accepts the quote and completes the order.
+Version 0.16.0 lets designated seeders [review and update open ship orders](#update-open-ship-orders) after a shared listing’s fit or price changes.
 
-**Upgrading from 0.14.0** requires installing the package, reloading AA’s web processes and restarting its Celery workers. No database migration or schedule change is needed. Contract sync includes existing pending quotes. From 0.12.0 or 0.13.0, also collect static files and refresh open team pages.
-
-**Upgrading from 0.11.0** requires migration `0010_cart_and_discord_recipients`. Back up your database, install the package, run `python manage.py migrate aamazon`, collect static files and reload AA's web processes and workers. Existing orders and Discord registrations keep their settings.
+**Upgrading to 0.16.0** requires migration `0011_team_order_adjustments`. Back up your database, install the package, run `python manage.py migrate aamazon`, collect static files and reload AA's web processes and Celery workers. The migration adds order history fields and registers the new permission. Existing orders and permission assignments stay unchanged. No schedule change is needed.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.15.0-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.16.0-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.15.0) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.16.0) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.15.0/aa_amazon-0.15.0-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.16.0/aa_amazon-0.16.0-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -54,6 +52,7 @@ AA adds the **AAmazon** menu item and mounts the app at `/aamazon/`. Give users 
 | --- | --- |
 | `aamazon.basic_access` | Browse, purchase, request imports and view personal orders and manage personal notifications |
 | `aamazon.sell` | In addition to basic access, publish, edit, pause and delete your own offers, set stock, see your sales summary and work with teams linked to your AA groups |
+| `aamazon.adjust_team_orders` | With basic access, seller permission and active team membership, review and apply current fits and prices to open ship orders for all teams where the user seeds |
 | `aamazon.import_goods` | In addition to basic access, view the import desk, quote requests and opt in to alerts |
 
 Both seller roles can connect contract sources. Only grant the importer role to people who may see open requests, including their item lists, appraisal links, delivery locations and notes.
@@ -111,6 +110,20 @@ Volume estimates use the optional local EVE static data from `django-eveonline-s
 **Team summary** counts the team's assigned and unclaimed orders once per listing. Select a count to see the corresponding queue entries. **My orders** and the personal **Summary** continue to show your own transactions.
 
 [New team listing](docs/screenshots/darkly/team-new.png) · [Shared listings](docs/screenshots/darkly/team-listings.png) · [Buyer view](docs/screenshots/darkly/team-order.png) · [Team queue](docs/screenshots/darkly/team-queue.png) · [Phone queue](docs/screenshots/team-queue-mobile.png) · [Listing filters](docs/screenshots/darkly/team-listing-filter.png) · [Breakdown](docs/screenshots/darkly/team-breakdown.png) · [Review selection](docs/screenshots/darkly/team-review.png)
+
+### Update open ship orders
+
+Grant **Can update fits and prices on open team orders** (`aamazon.adjust_team_orders`) to trusted managers through AA. It applies across all teams where the user is an eligible seeder. Users still need a main character, basic access, seller permission and membership of the team’s linked group. Standard AA superusers also need that membership.
+
+1. Edit the existing ship in **Team seeding → Shared listings** and save. This alone changes future orders. Keep the same listing ID. A new listing with the same name is a separate offer.
+2. Check contract sync with the assigned seeders. An unsynced EVE contract may still appear as an open order in AA. AA cannot amend or cancel an EVE contract. After an update, sync ignores earlier contracts even if the price is unchanged.
+3. Open **Team seeding → Update orders**. Expand each listing to compare the fits, order references, quantities and exact ISK. Select individual listings or **Select all**. Review the combined totals, then choose **Update selected orders** to apply the change immediately. There is no separate buyer approval step.
+
+Only changed open ship orders for the selected listings are updated, including claimed ones. Prepared and sent contracts, pending direct trades, closed orders, deleted listings and totals above the contract limit are skipped. The delivery character, notes, location, stock, quantity, seeder, deadline and withdrawal time stay the same. If a reviewed order or listing changes before submission, the whole batch stops for a fresh review. Reviews expire after one hour.
+
+Order history records the manager, time, previous fit when changed, and any price difference. The buyer and assigned seeder receive updates through their enabled AA and Discord preferences. Unclaimed orders stay in the queue.
+
+[Desktop review](docs/screenshots/darkly/team-update.png) · [Phone review](docs/screenshots/team-update-mobile.png)
 
 ### Combined contracts
 
@@ -186,6 +199,7 @@ By default, both participants receive their own summary. The table describes the
 | Watched listing back in stock | Each subscribed buyer once, with a **View listing** link |
 | Listing ordered, declined or withdrawn | Buyer and seller, with a link to the order |
 | Team order placed or returned | Buyer update and a link to the matching queue entry for eligible seeders. The invitation omits the buyer’s details. |
+| Team order updated | Buyer and assigned seeder, including changed amounts and a link to the order. The assigned seeder’s immediate DM includes the revised contract details. |
 | Team order claimed | Buyer update and copyable contract details for the assigned seeder. |
 | Import requested | Buyer confirmation and a separate **Review request** invitation for each registered importer except the buyer. |
 | Quote submitted or accepted | Buyer and importer. The buyer can open **Review quote**. The importer can copy contract details from an immediate quote DM. |
@@ -302,7 +316,7 @@ python -m pytest -q tests/discord_preview.py
 
 ### Optional webhook preview
 
-From the checkout, run `python -m tests.webhook_preview` for a dry run. Add `--send` to post 33 fictional messages to an authorized Discord test channel. The script asks for the webhook in a hidden terminal prompt. It suppresses mentions and push notifications, uses demo links under `auth.example.test` and verifies each returned message ID, embed and button via [Discord's webhook API](https://docs.discord.com/developers/resources/webhook#execute-webhook). If interrupted, check the last numbered message in the channel before using `--start N` to resume. This exercises the channel rendering separately from Multiverse account selection and DM permissions.
+From the checkout, run `python -m tests.webhook_preview` for a dry run. Add `--send` to post 35 fictional messages to an authorized Discord test channel. The script asks for the webhook in a hidden terminal prompt. It suppresses mentions and push notifications, uses demo links under `auth.example.test` and verifies each returned message ID, embed and button via [Discord's webhook API](https://docs.discord.com/developers/resources/webhook#execute-webhook). If interrupted, check the last numbered message in the channel before using `--start N` to resume. This exercises the channel rendering separately from Multiverse account selection and DM permissions.
 
 ### Browser previews
 

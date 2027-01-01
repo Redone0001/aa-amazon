@@ -20,6 +20,32 @@
         return (cm3 / 1000000n).toLocaleString("en-US") + (fraction ? "." + fraction : "") + " m³";
     };
     const countLabel = (n, noun) => format(n, 0) + " " + noun + (n === 1 ? "" : "s");
+    const adjustments = market.querySelector("#adjust-orders");
+    if (adjustments) {
+        const all = adjustments.querySelector("[data-all]");
+        const boxes = [...adjustments.querySelectorAll('input[name="listing"]')];
+        const update = () => {
+            const checked = boxes.filter(box => box.checked);
+            const total = field => checked.reduce((sum, box) => sum + centsOf(box.dataset[field]), 0n);
+            const count = field => checked.reduce((sum, box) => sum + Number(box.dataset[field]), 0);
+            all.checked = checked.length === boxes.length;
+            all.indeterminate = checked.length > 0 && !all.checked;
+            adjustments.querySelector("button").disabled = checked.length === 0;
+            adjustments.querySelector("[data-count]").textContent = checked.length
+                ? countLabel(checked.length, "listing") + " · " + countLabel(count("orders"), "order")
+                    + " · " + countLabel(count("units"), "unit")
+                : "Select listings to review the total.";
+            adjustments.querySelector("[data-total]").textContent = checked.length
+                ? money(total("before")) + " → " + money(total("after")) : "";
+        };
+        all.parentElement.hidden = false;
+        all.addEventListener("change", () => {
+            for (const box of boxes) box.checked = all.checked;
+        });
+        adjustments.addEventListener("change", update);
+        window.addEventListener("pageshow", update);
+        update();
+    }
     const queue = market.querySelector("#claim-orders");
     if (queue) {
         const filters = market.querySelector(".queue-filters");
