@@ -481,6 +481,10 @@ def test_market_theme(live_server, settings, theme, width, height):
         visit("notifications")
         page.locator("#stock-alerts summary").click()
         capture("notifications")
+        for event in ("CLAIMED", "RETURNED"):
+            expect(page.locator(f'input[value$="_buyer_{event}"]')).to_have_count(0)
+            expect(page.locator(f'input[value="aa_seller_{event}"]')).to_be_visible()
+        expect(page.locator('input[value="aa_seller_RETURNED"]')).to_be_checked()
         placement = page.locator('input[value="aa_buyer_PLACED"]')
         purchases = page.locator('#purchases [data-all="aa"]')
         sales_dm = page.locator('#sales [data-all="discord"]')

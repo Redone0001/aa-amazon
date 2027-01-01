@@ -69,6 +69,42 @@ def test_shopping_seeder_gets_purchase_and_teammate_gets_invite(
     assert "Team queue" in str(team_message) and "Purchases" not in str(team_message)
 
 
+def test_summary_filters_old_buyer_handoffs_but_keeps_teammate_invites(
+    clock, offline, shared, team, seller, seeder, buyer, guild
+):
+    integration.link(guild, seeder, 500000000000000005)
+    NotificationPreference.objects.create(
+        user=buyer, overrides={"discord_buyer_CLAIMED": True, "discord_buyer_RETURNED": True}
+    )
+    order = orders.place_order(buyer, checkout(buyer), shared)
+    placed = pending(buyer).get()
+    assigned = orders.claim_order(seller, team.pk, order.pk, order.revision)
+    claim = assigned.events.first()
+    released = orders.change_order(seller, order.pk, assigned.revision, "return_to_team")
+    assert pending(buyer).get() == placed
+    for event, kind in [(claim, "CLAIMED"), (released.events.first(), "RETURNED")]:
+        DiscordDelivery.objects.create(
+            user=buyer,
+            event=event,
+            guild_id=placed.guild_id,
+            kind=kind,
+            payload={},
+            digest_at=placed.digest_at,
+            next_attempt_at=placed.next_attempt_at,
+        )
+    invitation = pending(seeder).get()
+    assert invitation.kind == "RETURNED"
+    clock.return_value += timedelta(minutes=30)
+    tasks.deliver_discord(placed.pk)
+    tasks.deliver_discord(invitation.pk)
+    post, _ = offline
+    purchase, handoff = [c.kwargs["json"] for c in post.call_args_list[1::2]]
+    assert "Team order placed" in str(purchase)
+    assert "Team order claimed" not in str(purchase) and "returned" not in str(purchase).lower()
+    assert DiscordDelivery.objects.filter(user=buyer, state=State.SKIPPED).count() == 2
+    assert "Team queue" in str(handoff) and "To claim" in str(handoff)
+
+
 def test_default_summary_per_user_and_order(
     client, buyer, seller, listing, clock, offline, django_capture_on_commit_callbacks
 ):

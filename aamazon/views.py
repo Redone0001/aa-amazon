@@ -144,21 +144,21 @@ def notifications(request):
             discord_available=bool(guild_id),
         )
     )
-    # Detect a page left open across an account, access or server change.
+    # A page left open across a deployment can contain retired notification topics.
+    fields = {
+        column["key"]
+        for group in groups
+        for row in group["rows"]
+        for column in row["columns"]
+        if not column["disabled"]
+    }
     scope = salted_hmac(
-        "aamazon.preferences", f"{user.pk}-{revision}-{seller}-{importer}-{guild_id}"
+        "aamazon.preferences", f"{user.pk}-{revision}-{guild_id}-{'/'.join(sorted(fields))}"
     ).hexdigest()
     if request.method == "POST":
         if request.POST.get("scope") != scope:
             messages.error(request, "Settings changed. Review your current choices and try again.")
             return redirect("aamazon:notifications")
-        fields = {
-            column["key"]
-            for group in groups
-            for row in group["rows"]
-            for column in row["columns"]
-            if not column["disabled"]
-        }
         selected = set(request.POST.getlist("enabled"))
         if request.POST.get("action") != "save" or not selected.issubset(fields):
             raise PermissionDenied

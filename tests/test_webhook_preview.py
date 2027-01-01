@@ -10,7 +10,7 @@ from .webhook_preview import endpoint, messages, post, verify
 
 def test_all_event_roles_quiet_and_fictional():
     batch = list(messages())
-    assert len(batch) == 35
+    assert len(batch) == 33
     assert {kind for kind, _, _ in batch} == {notice.name for notice in Notice} | {"RESTOCK"}
     for _, _, payload in batch:
         assert payload["flags"] == 4096 and payload["allowed_mentions"] == {"parse": []}
@@ -18,6 +18,8 @@ def test_all_event_roles_quiet_and_fictional():
         assert verify(payload, payload) == (True, True)
         assert verify(payload, {"components": []}) == (False, False)
     assert [role for kind, role, _ in batch if kind == "REQUESTED"] == ["Buyer", "Importer"]
+    for event in ("CLAIMED", "RETURNED"):
+        assert [role for kind, role, _ in batch if kind == event] == ["Seller"]
 
 
 def test_webhook_only_accepts_discord_endpoints():

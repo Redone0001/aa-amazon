@@ -39,18 +39,20 @@ def test_defaults_cover_all_notifications_and_roles():
         for notice in Notice:
             for role in ("buyer", "seller"):
                 key = f"{channel}_{role}_{notice.name}"
+                if role == "buyer" and notice in (Notice.CLAIMED, Notice.RETURNED):
+                    assert key not in preferences.DEFAULTS
+                    assert not preferences.enabled({key: True}, channel, notice.name, buyer=True)
+                    continue
                 assert key in preferences.DEFAULTS
                 if channel == "discord":
                     assert preferences.DEFAULTS[key]
         assert preferences.DEFAULTS[channel + "_buyer_RESTOCK"]
-    assert len(preferences.DEFAULTS) == 70
+    assert len(preferences.DEFAULTS) == 66
     assert {
         key for key, on in preferences.DEFAULTS.items() if on and key.startswith("aa_buyer")
     } == {
         "aa_buyer_DECLINED",
-        "aa_buyer_CLAIMED",
         "aa_buyer_ADJUSTED",
-        "aa_buyer_RETURNED",
         "aa_buyer_QUOTED",
         "aa_buyer_RETRACTED",
         "aa_buyer_CONTRACT",
@@ -106,6 +108,44 @@ def test_access_and_forged_settings(client, buyer, seller):
     assert "aa_seller_PLACED" in checked(client.get(url))
     assert client.post(url, data(page)).url == url
     assert not NotificationPreference.objects.filter(user=seller).exists()
+
+
+def test_assignment_alerts_cannot_be_enabled_by_buyers(client, buyer):
+    retired = {
+        f"{channel}_buyer_{event}": True
+        for channel in ("aa", "discord")
+        for event in ("CLAIMED", "RETURNED")
+    }
+    NotificationPreference.objects.create(user=buyer, overrides=retired)
+    client.force_login(buyer)
+    url = path("notifications")
+    page = client.get(url)
+    assert b"buyer_CLAIMED" not in page.content
+    assert b"buyer_RETURNED" not in page.content
+    assert b"buyer_CONTRACT" in page.content and b"buyer_ADJUSTED" in page.content
+    for key in retired:
+        assert client.post(url, data(page, *checked(page), key)).status_code == 403
+
+
+def test_team_member_buying_receives_no_assignment_alerts(
+    seller, seeder, shared, team, django_capture_on_commit_callbacks
+):
+    other = pilot("Other seeder", 827712, "basic_access", "sell")
+    team.group.user_set.add(other)
+    NotificationPreference.objects.create(
+        user=seller, overrides={"aa_buyer_CLAIMED": True, "aa_buyer_RETURNED": True}
+    )
+    row = buy(seller, shared)
+    with django_capture_on_commit_callbacks(execute=True):
+        (assigned,) = orders.claim_orders(seeder, team.pk, {row.pk: row.revision})
+        returned = orders.change_order(seeder, row.pk, assigned.revision, "return_to_team")
+    assert not Notification.objects.filter(user=seller).exists()
+    assert path("team", team.pk) in Notification.objects.get(user=other).message
+    assert returned.needs_seeder
+    assert list(row.events.values_list("message", flat=True)[:2]) == [
+        "Order returned to the team for another seeder to claim.",
+        "Order claimed for delivery.",
+    ]
 
 
 def test_restore_and_hidden_fields_preserved(client, buyer):

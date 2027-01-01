@@ -38,7 +38,7 @@ class Notice(Enum):
     CLAIMED = (
         "Team order claimed",
         TEAL,
-        "A seeder has taken your order. The original delivery deadline still applies.",
+        None,
         "You claimed this order. Use the details below for a private contract or arrange a direct trade.",
     )
     ADJUSTED = (
@@ -50,7 +50,7 @@ class Notice(Enum):
     RETURNED = (
         "Order returned to team",
         AMBER,
-        "Another seeder can now claim your order. Your reservation and delivery deadline are unchanged.",
+        None,
         "This order is available again. Claim it before arranging delivery.",
     )
     REQUESTED = (
@@ -162,6 +162,9 @@ def absolute_url(path):
 
 
 def message_payload(event, kind, *, buyer):
+    text = kind.buyer if buyer else kind.seller
+    if text is None:
+        return None
     order = event.order
     invitation = not buyer and kind is Notice.REQUESTED
     released = not buyer and kind in (Notice.QUOTE_DECLINED, Notice.RETRACTED)
@@ -231,7 +234,6 @@ def message_payload(event, kind, *, buyer):
         field("Order reference", f"`{order.reference}`")
 
     title = "New import request" if invitation else kind.title
-    text = kind.buyer if buyer else kind.seller
     if kind is Notice.ADJUSTED:
         text = f"{event.message}\n{text}"
     if order.pending_quote and kind is Notice.CONTRACT:

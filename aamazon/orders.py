@@ -89,7 +89,7 @@ def record(
         ]
     else:
         others = [order.seller or former_seller]
-    recipients = [user for user in (order.buyer, *others) if user]
+    recipients = [user for user in (order.buyer if kind.buyer else None, *others) if user]
     recipient_ids = [user.pk for user in recipients]
     choices = preferences.choices_for(recipient_ids)
     queue_event(event, kind, recipient_ids=recipient_ids, choices=choices)

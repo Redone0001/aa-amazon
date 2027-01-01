@@ -33,7 +33,8 @@ def previews():
     with override_settings(SITE_URL="https://auth.example.test", SITE_NAME="Aurora Alliance"):
         for event in Notice:
             sample = example(event, when=when)
-            yield event.name, "Buyer", sample["buyer"]
+            if sample["buyer"]:
+                yield event.name, "Buyer", sample["buyer"]
             if sample["seller"]:
                 yield event.name, "Importer" if sample["importing"] else "Seller", sample["seller"]
         yield "RESTOCK", "Buyer", restock_example(when)["buyer"]

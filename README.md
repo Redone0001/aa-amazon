@@ -6,20 +6,22 @@ An ordering module for Alliance Auth. Sellers offer fitted ships, modules, servi
 
 ![Marketplace on desktop and phone with AA's Darkly theme](docs/darkly-overview.png)
 
-Version 0.17.0 adds a [pickup list](docs/screenshots/darkly/pickup-large.png) to **Team seeding → Review selected**. See how many units of each listing you need and copy the list before claiming.
+Version 0.17.1 keeps team claims and returns out of buyers’ AA inboxes and Discord messages. Buyers can follow the assignment in **My orders**. Eligible seeders still receive return alerts according to their preferences.
 
-**Upgrading from 0.16.0** requires installing the wheel, collecting static files and reloading the AA web processes. Refresh open queue pages. No migration or worker restart is needed.
+**Upgrading from 0.17.0** requires installing the wheel, reloading the AA web processes and restarting Celery workers. No database migration or static asset update is required.
+
+**Upgrading from 0.16.0** also requires collecting static files for the [pickup list](docs/screenshots/darkly/pickup-large.png). Refresh open queue pages.
 
 **Upgrading to 0.16.0** requires migration `0011_team_order_adjustments`. Back up your database, install the package, run `python manage.py migrate aamazon`, collect static files and reload AA's web processes and Celery workers. The migration adds order history fields and registers the new permission. Existing orders and permission assignments stay unchanged. No schedule change is needed.
 
 ## Install on Alliance Auth 5
 
-This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.17.0-py3-none-any.whl`.
+This release targets AA 5.7.1 through the 5.x series, Python 3.12–3.14 and django-esi 10.2. Use the same virtual environment as the AA site. From this checkout run `python -m pip install .`, or install the built wheel with `python -m pip install /path/to/aa_amazon-0.17.1-py3-none-any.whl`.
 
-To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.17.0) directly, run
+To install the [published release](https://github.com/Redone0001/aa-amazon/releases/tag/v0.17.1) directly, run
 
 ```sh
-python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.17.0/aa_amazon-0.17.0-py3-none-any.whl
+python -m pip install https://github.com/Redone0001/aa-amazon/releases/download/v0.17.1/aa_amazon-0.17.1-py3-none-any.whl
 ```
 
 Add the following to the site's `settings/local.py`. The Beat entry is for automatic contract checks. Skip that entry if you only want manual trades.
@@ -146,7 +148,8 @@ Order history records the manager, time, previous fit when changed, and any pric
 
 Open **AAmazon → Notifications** to choose which updates go to your AA inbox and Discord DMs. Purchases and sales have separate switches. For example, turn off Discord for **I place an order** and leave it on for **Buyer places an order** to keep new sales DMs. Use the checkbox in a column heading to change a whole section. Select **Save changes** to apply your choices, including after **Restore defaults**.
 
-- By default, AA alerts the other party when you take an action. Both parties get automatic contract updates. Discord sends both parties a copy when configured and linked. The page shows your link status. If Discord is off for the site, only AA settings can be edited.
+- By default, AA alerts the other party when you take an action. Both parties get automatic contract updates. Discord sends enabled updates when configured and linked. The page shows your link status. If Discord is off for the site, only AA settings can be edited.
+- Buyers cannot enable notifications for seeder claims or returns to the team. This applies to both channels, including Discord summaries and retries. The events remain in order history. **Sales → Order returned to my team** controls seeder alerts for other buyers’ orders.
 - **Alerts** controls delivery for watched listings and registered importers. Importers still register on the import desk. Choose **Notify me** on individual sold-out listings and manage them under **Watched listings**. A watch ends at the next restock even if both channels are muted.
 - Settings apply to your account on this site. Muting a Discord event skips pending retries. Re-enabling it won't replay old messages. An in-flight message may still arrive. Your choices leave the other participant's settings and order history intact.
 
@@ -204,9 +207,10 @@ By default, both participants receive their own summary. The table describes the
 | --- | --- |
 | Watched listing back in stock | Each subscribed buyer once, with a **View listing** link |
 | Listing ordered, declined or withdrawn | Buyer and seller, with a link to the order |
-| Team order placed or returned | Buyer update and a link to the matching queue entry for eligible seeders. The invitation omits the buyer’s details. |
+| Team order placed | Buyer update and a link to the matching queue entry for eligible seeders. The invitation omits the buyer’s details. |
+| Team order returned | Eligible seeders get a link to the queue. The buyer is excluded even when they are also a team member. |
 | Team order updated | Buyer and assigned seeder, including changed amounts and a link to the order. The assigned seeder’s immediate DM includes the revised contract details. |
-| Team order claimed | Buyer update and copyable contract details for the assigned seeder. |
+| Team order claimed | Only the assigned seeder gets copyable contract details. |
 | Import requested | Buyer confirmation and a separate **Review request** invitation for each registered importer except the buyer. |
 | Quote submitted or accepted | Buyer and importer. The buyer can open **Review quote**. The importer can copy contract details from an immediate quote DM. |
 | Quote declined or retracted | Buyer gets the request link. The former importer gets the import desk link. |
@@ -322,7 +326,7 @@ python -m pytest -q tests/discord_preview.py
 
 ### Optional webhook preview
 
-From the checkout, run `python -m tests.webhook_preview` for a dry run. Add `--send` to post 35 fictional messages to an authorized Discord test channel. The script asks for the webhook in a hidden terminal prompt. It suppresses mentions and push notifications, uses demo links under `auth.example.test` and verifies each returned message ID, embed and button via [Discord's webhook API](https://docs.discord.com/developers/resources/webhook#execute-webhook). If interrupted, check the last numbered message in the channel before using `--start N` to resume. This exercises the channel rendering separately from Multiverse account selection and DM permissions.
+From the checkout, run `python -m tests.webhook_preview` for a dry run. Add `--send` to post 33 fictional messages to an authorized Discord test channel. The script asks for the webhook in a hidden terminal prompt. It suppresses mentions and push notifications, uses demo links under `auth.example.test` and verifies each returned message ID, embed and button via [Discord's webhook API](https://docs.discord.com/developers/resources/webhook#execute-webhook). If interrupted, check the last numbered message in the channel before using `--start N` to resume. This exercises the channel rendering separately from Multiverse account selection and DM permissions.
 
 ### Browser previews
 

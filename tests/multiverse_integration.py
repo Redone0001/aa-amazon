@@ -138,18 +138,41 @@ def test_team_invitation_claim_and_handoff(guild, shared, team, buyer, seeder, s
     offline[0].assert_not_called()
     first = delivery(order, seller, Notice.CLAIMED)
     assert "Assign to" in str(first.payload) and "Buyer Pilot" in str(first.payload)
-    assert "Sale Pilot" in str(delivery(order, buyer, Notice.CLAIMED).payload)
+    assert not DiscordDelivery.objects.filter(user=buyer, kind="CLAIMED").exists()
     returned = orders.change_order(seller, order.pk, assigned.revision, "return_to_team")
     tasks.deliver_discord(first.pk)
     first.refresh_from_db()
     assert first.state == State.SKIPPED
     handoff = delivery(order, seeder, Notice.RETURNED)
+    assert not DiscordDelivery.objects.filter(user=buyer, kind="RETURNED").exists()
     tasks.deliver_discord(handoff.pk)
     handoff.refresh_from_db()
     assert handoff.state == State.SENT
     orders.claim_order(seeder, team.pk, order.pk, returned.revision)
     tasks.deliver_discord(delivery(order, seeder, Notice.CLAIMED).pk)
     assert delivery(order, seeder, Notice.CLAIMED).state == State.SENT
+
+
+@pytest.mark.parametrize("kind", [Notice.CLAIMED, Notice.RETURNED])
+def test_legacy_immediate_assignment_dm_is_skipped(
+    guild, shared, team, buyer, seller, offline, kind
+):
+    NotificationPreference.objects.create(
+        user=buyer,
+        overrides={f"discord_buyer_{kind.name}": True, "discord_buyer_TEAM_ORDER": False},
+    )
+    order = orders.place_order(buyer, checkout(buyer), shared)
+    row = orders.claim_order(seller, team.pk, order.pk, 1)
+    if kind == Notice.RETURNED:
+        row = orders.change_order(seller, row.pk, row.revision, "return_to_team")
+    assert not DiscordDelivery.objects.filter(user=buyer).exists()
+    legacy = DiscordDelivery.objects.create(
+        user=buyer, event=row.events.first(), guild_id=GUILD, kind=kind.name, payload={"old": True}
+    )
+    tasks.deliver_discord(legacy.pk)
+    legacy.refresh_from_db()
+    assert legacy.state == State.SKIPPED and legacy.payload == {}
+    offline[0].assert_not_called()
 
 
 def test_muted_team_order_and_revoked_access(guild, shared, team, buyer, seeder, seller, offline):

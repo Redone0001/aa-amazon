@@ -262,7 +262,7 @@ def test_checkout_and_claim_privacy(
         assert client.post(claim, {"revision": 1}).url != url
     with django_capture_on_commit_callbacks(execute=True):
         assert client.post(claim, {"revision": 1}).url == url
-    assert Notification.objects.get(user=buyer).message.startswith("Order claimed")
+    assert not Notification.objects.filter(user=buyer).exists()
     page = client.get(url)
     assert b'data-copy="Private Alt"' in page.content
     assert b"private delivery" in page.content and b"Send an item exchange" in page.content

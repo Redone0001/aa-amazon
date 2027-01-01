@@ -12,9 +12,7 @@ from .models import DiscordDelivery, NotificationPreference
 PURCHASES = (
     ("buyer_PLACED", "I place an order", False),
     ("buyer_TEAM_ORDER", "I order from a seeding team", False),
-    ("buyer_CLAIMED", "A seeder claims my order", True),
     ("buyer_ADJUSTED", "Team updates my fit or price", True),
-    ("buyer_RETURNED", "My order returns to the team", True),
     ("buyer_DECLINED", "Seller declines my order", True),
     ("buyer_WITHDRAWN", "I withdraw an order", False),
     ("buyer_REQUESTED", "I request an import", False),
@@ -67,7 +65,8 @@ def choices_for(user_ids):
 
 def enabled(choices, channel, kind, *, buyer):
     key = f"{channel}_{'buyer' if buyer else 'seller'}_{kind}"
-    return choices.get(key, DEFAULTS.get(key, channel == "discord"))
+    # Retired topics stay off even with saved overrides or queued Discord deliveries.
+    return key in DEFAULTS and choices.get(key, DEFAULTS[key])
 
 
 def discord_enabled(choices, kind, user_id, buyer_id):
